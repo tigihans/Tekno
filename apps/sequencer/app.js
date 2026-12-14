@@ -877,6 +877,10 @@
         t += stepDuration(s);
       }
 
+      if (window.__synthLoops && window.__synthLoops.renderOffline) {
+        window.__synthLoops.renderOffline(off, nodes, totalSteps, stepDuration, state.bpm);
+      }
+
       const rendered = await off.startRendering();
       const wavBlob = audioBufferToWavBlob(rendered);
       const a = document.createElement('a');
@@ -1044,9 +1048,14 @@
   ];
 
   // Band-limited waves (512 harmonics) + 4x-oversampled tanh saturator
-  const synthWaves = {};
-  function getSynthWave(type) {
-    if (synthWaves[type]) return synthWaves[type];
+  const synthWavesByCtx = new WeakMap();
+  function getSynthWave(type, ctx = audioCtx) {
+    let map = synthWavesByCtx.get(ctx);
+    if (!map) {
+      map = {};
+      synthWavesByCtx.set(ctx, map);
+    }
+    if (map[type]) return map[type];
     const N = 512, re = new Float32Array(N), im = new Float32Array(N);
     for (let k = 1; k < N; k++) {
       if (type === 'sawtooth') im[k] = (2 / Math.PI) / k * (k % 2 ? 1 : -1) * -1;
@@ -1054,16 +1063,14 @@
       else if (type === 'triangle') im[k] = k % 2 ? (8 / (Math.PI * Math.PI * k * k)) * (((k - 1) / 2) % 2 ? -1 : 1) : 0;
       else if (type === 'sine') im[k] = k === 1 ? 1 : 0;
     }
-    return (synthWaves[type] = audioCtx.createPeriodicWave(re, im, { disableNormalization: false }));
+    return (map[type] = ctx.createPeriodicWave(re, im, { disableNormalization: false }));
   }
-  let synthSat = null;
-  function getSynthSat() {
-    if (synthSat) return synthSat;
+  let synthSatCurve = null;
+  function getSynthSatCurve() {
+    if (synthSatCurve) return synthSatCurve;
     const n = 2048, c = new Float32Array(n);
     for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(x * 2) / Math.tanh(2); }
-    synthSat = audioCtx.createWaveShaper();
-    synthSat.curve = c; synthSat.oversample = '4x';
-    return synthSat;
+    return (synthSatCurve = c);
   }
 
   const synthVoices = new Set();
@@ -1084,30 +1091,33 @@
     v.oscs.forEach((o) => o.stop(end));
     v.lfo.stop(end);
     v.fmod.stop(end);
-    v.oscs[0].onended = () => synthVoices.delete(v);
+    const set = v.voiceSet || synthVoices;
+    v.oscs[0].onended = () => set.delete(v);
   }
 
-  function triggerSynthVoice(semi, startTime, vel = 1) {
+  function triggerSynthVoice(semi, startTime, vel = 1, ctx = audioCtx, offlineOpts = null) {
     const s = synthState;
     const now = startTime;
-    if (s.mono) synthVoices.forEach((v) => releaseVoice(v, now));
+    const voiceSet = offlineOpts ? offlineOpts.activeVoices : synthVoices;
+    if (s.mono) voiceSet.forEach((v) => releaseVoice(v, now));
     const midi = 12 * (s.octave + 1) + semi + s.transpose;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const lastFreq = offlineOpts ? offlineOpts.lastFreqRef.val : synthLastFreq;
 
     const glideSec = Math.pow(s.glide / 100, 2) * 0.6;
     const oscs = [];
-    const mix = audioCtx.createGain();
+    const mix = ctx.createGain();
     const n = Math.max(1, s.uni), spread = (s.uniSpread / 100) * 50;
     const addOsc = (type, f, cents, level) => {
       for (let i = 0; i < n; i++) {
-        const o = audioCtx.createOscillator();
-        o.setPeriodicWave(getSynthWave(type));
+        const o = ctx.createOscillator();
+        o.setPeriodicWave(getSynthWave(type, ctx));
         o.detune.value = (Math.random() - 0.5) * 6 + cents + (n > 1 ? spread * (i / (n - 1) * 2 - 1) : 0);
-        if (glideSec > 0.001 && synthLastFreq) {
-          o.frequency.setValueAtTime(synthLastFreq * f / freq, now);
+        if (glideSec > 0.001 && lastFreq) {
+          o.frequency.setValueAtTime(lastFreq * f / freq, now);
           o.frequency.exponentialRampToValueAtTime(f, now + glideSec);
         } else o.frequency.setValueAtTime(f, now);
-        const g = audioCtx.createGain();
+        const g = ctx.createGain();
         g.gain.value = level / Math.sqrt(n);
         o.connect(g); g.connect(mix);
         oscs.push(o);
@@ -1115,24 +1125,25 @@
     };
     addOsc(s.wave, freq, s.detune, 1);
     if (s.o2Level > 0) addOsc(s.o2Wave, freq * Math.pow(2, s.o2Semi / 12), s.detune + s.o2Fine, s.o2Level / 100);
-    synthLastFreq = freq;
+    if (offlineOpts) offlineOpts.lastFreqRef.val = freq;
+    else synthLastFreq = freq;
 
     // 24 dB/oct filter: two cascaded biquads, saturation in front (drive)
-    const flt = audioCtx.createBiquadFilter(), flt2 = audioCtx.createBiquadFilter();
+    const flt = ctx.createBiquadFilter(), flt2 = ctx.createBiquadFilter();
     const resDb = (s.res / 100) * 14;
     [flt, flt2].forEach((f) => {
       f.type = s.ftype;
       f.frequency.value = cutHz(s.cutoff);
       f.Q.value = s.ftype === 'bandpass' ? 0.7 + s.res / 100 * 10 : 0.5 + resDb / 2;
     });
-    const driveG = audioCtx.createGain();
+    const driveG = ctx.createGain();
     driveG.gain.value = 0.4 + (s.drive / 100) * 2.2;
-    const sat = audioCtx.createWaveShaper();
-    sat.curve = getSynthSat().curve; sat.oversample = '4x';
-    const comp = audioCtx.createGain();
+    const sat = ctx.createWaveShaper();
+    sat.curve = getSynthSatCurve(); sat.oversample = '4x';
+    const comp = ctx.createGain();
     comp.gain.value = 1 / (0.7 + (s.drive / 100) * 0.6) * (1 + (s.res / 100) * 0.5);
 
-    const amp = audioCtx.createGain();
+    const amp = ctx.createGain();
     const peak = 0.4 * vel;
     const aA = tms(s.aA) / 1000, aD = tms(s.aD) / 1000;
     const aAc = Math.max(aA, 0.004); // anti-click
@@ -1142,38 +1153,88 @@
 
     // Filter envelope (cents): up to +/- 6000 ct at 100%
     const fAmt = (s.fenv / 100) * 6000, fA = tms(s.fA) / 1000, fD = tms(s.fD) / 1000;
-    const fmod = audioCtx.createConstantSource();
+    const fmod = ctx.createConstantSource();
     fmod.offset.setValueAtTime(0, now);
     fmod.offset.linearRampToValueAtTime(fAmt, now + fA);
     fmod.offset.setTargetAtTime(fAmt * s.fS / 100, now + fA, fD / 4);
     fmod.connect(flt.detune); fmod.connect(flt2.detune);
 
     // LFO -> pitch / filter / volume
-    const lfo = audioCtx.createOscillator();
+    const lfo = ctx.createOscillator();
     lfo.type = s.lfoShape;
     lfo.frequency.value = lfoHz(s.lfoRate);
-    const lp = audioCtx.createGain(); lp.gain.value = (s.lfoPitch / 100) * 100;   // +/-100 ct
-    const lf = audioCtx.createGain(); lf.gain.value = (s.lfoFilter / 100) * 2400;  // +/-2 oct
-    const trem = audioCtx.createGain(); trem.gain.value = 1 - s.lfoVol / 200;
-    const lv = audioCtx.createGain(); lv.gain.value = s.lfoVol / 200;
+    const lp = ctx.createGain(); lp.gain.value = (s.lfoPitch / 100) * 100;   // +/-100 ct
+    const lf = ctx.createGain(); lf.gain.value = (s.lfoFilter / 100) * 2400;  // +/-2 oct
+    const trem = ctx.createGain(); trem.gain.value = 1 - s.lfoVol / 200;
+    const lv = ctx.createGain(); lv.gain.value = s.lfoVol / 200;
     lfo.connect(lp); oscs.forEach((o) => lp.connect(o.detune));
     lfo.connect(lf); lf.connect(flt.detune); lf.connect(flt2.detune);
     lfo.connect(lv); lv.connect(trem.gain);
 
-    const pan = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : null;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     if (pan) pan.pan.value = s.pan / 100;
-    const out = audioCtx.createGain(); out.gain.value = s.vol / 100;
+    const out = ctx.createGain(); out.gain.value = s.vol / 100;
 
     mix.connect(driveG); driveG.connect(sat); sat.connect(flt); flt.connect(flt2); flt2.connect(comp); comp.connect(amp); amp.connect(trem); trem.connect(out);
     const dst = pan ? (out.connect(pan), pan) : out;
-    dst.connect(driveNode);
-    if (s.dly > 0) { const d = audioCtx.createGain(); d.gain.value = s.dly / 100; dst.connect(d); d.connect(delayNode); }
-    if (s.rev > 0) { const r = audioCtx.createGain(); r.gain.value = s.rev / 100; dst.connect(r); r.connect(reverbConvolver); }
+    if (offlineOpts) {
+      dst.connect(offlineOpts.dest);
+    } else {
+      dst.connect(driveNode);
+      if (s.dly > 0) { const d = ctx.createGain(); d.gain.value = s.dly / 100; dst.connect(d); d.connect(delayNode); }
+      if (s.rev > 0) { const r = ctx.createGain(); r.gain.value = s.rev / 100; dst.connect(r); r.connect(reverbConvolver); }
+    }
 
     oscs.forEach((o) => o.start(now)); lfo.start(now); fmod.start(now);
-    const voice = { oscs, lfo, fmod, amp, flt, semi, released: false };
-    synthVoices.add(voice);
+    const voice = { oscs, lfo, fmod, amp, flt, semi, released: false, voiceSet };
+    voiceSet.add(voice);
+    if (offlineOpts) {
+      releaseVoice(voice, now + Math.max(0.02, offlineOpts.gateSec));
+    }
     return voice;
+  }
+
+  async function renderSynthLoopOffline({ grid, length, gate }) {
+    await ensureAudio();
+    const sr = audioCtx.sampleRate;
+    let loopDur = 0;
+    for (let s = 0; s < length; s++) loopDur += stepDuration(s);
+    const loopSamples = Math.max(1, Math.round(loopDur * sr));
+    const tailSec = Math.min(2.5, tms(synthState.aR) / 1000 + 0.25);
+    const off = new OfflineAudioContext(2, Math.ceil((loopDur + tailSec) * sr), sr);
+
+    const activeVoices = new Set();
+    const lastFreqRef = { val: null };
+    let t = 0;
+    for (let s = 0; s < length; s++) {
+      const dur = stepDuration(s);
+      const gateSec = dur * (gate / 100);
+      for (let semi = 0; semi <= 12; semi++) {
+        const v = grid[semi] ? grid[semi][s] : 0;
+        if (v > 0) {
+          triggerSynthVoice(semi, t, v === 2 ? 1.15 : 0.85, off, {
+            dest: off.destination,
+            gateSec,
+            activeVoices,
+            lastFreqRef,
+          });
+        }
+      }
+      t += dur;
+    }
+
+    const rendered = await off.startRendering();
+    const loopBuf = audioCtx.createBuffer(2, loopSamples, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const src = rendered.getChannelData(ch);
+      const dst = loopBuf.getChannelData(ch);
+      for (let i = 0; i < loopSamples && i < src.length; i++) dst[i] = src[i];
+      for (let i = loopSamples; i < src.length; i++) {
+        const idx = i % loopSamples;
+        dst[idx] = Math.max(-1, Math.min(1, dst[idx] + src[i]));
+      }
+    }
+    return { buffer: loopBuf, bpm: state.bpm, steps: length };
   }
 
   async function synthNoteOn(semi) {
@@ -1336,6 +1397,10 @@
     drive: () => driveNode,
     delay: () => delayNode,
     reverb: () => reverbConvolver,
+    getBpm: () => state.bpm,
+    stepDuration,
+    setStatus,
+    audioBufferToWavBlob,
     onStep: (fn) => stepListeners.add(fn),
     onStop: (fn) => stopListeners.add(fn),
     onPlayhead: (fn) => playheadListeners.add(fn),
@@ -1343,6 +1408,7 @@
       playScheduled: synthPlayScheduled,
       audition: synthAudition,
       stopAll: stopAllSynthVoices,
+      renderLoopOffline: renderSynthLoopOffline,
       getOctave: () => synthState.octave,
       setOctave: setSynthOctave,
       onOctaveChange: (fn) => synthOctaveListeners.add(fn),

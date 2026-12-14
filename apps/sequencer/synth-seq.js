@@ -13,10 +13,6 @@
     return Array.from({ length: NUM_ROWS }, () => new Array(MAX_STEPS).fill(0));
   }
 
-  function cloneGrid(grid) {
-    return grid.map((row) => row.slice(0, MAX_STEPS));
-  }
-
   function normalizeGrid(rawGrid) {
     const out = emptyGrid();
     if (!Array.isArray(rawGrid)) return out;
@@ -32,15 +28,7 @@
   }
 
   function defaultSeqState() {
-    return {
-      enabled: false,
-      length: 16,
-      page: 0,
-      gate: 65,
-      grid: emptyGrid(),
-      activeSavedId: null,
-      saved: [],
-    };
+    return { enabled: false, length: 16, page: 0, gate: 65, grid: emptyGrid() };
   }
 
   function normalizeSeqState(raw) {
@@ -51,22 +39,6 @@
     base.page = raw.length === 32 && raw.page === 1 ? 1 : 0;
     base.gate = Number.isFinite(raw.gate) ? Math.max(20, Math.min(95, Math.round(raw.gate))) : 65;
     base.grid = normalizeGrid(raw.grid);
-    if (Array.isArray(raw.saved)) {
-      base.saved = raw.saved
-        .filter((item) => item && typeof item === 'object' && typeof item.id === 'string')
-        .map((item) => ({
-          id: item.id,
-          name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 24) : 'Seq',
-          length: [8, 16, 32].includes(item.length) ? item.length : 16,
-          gate: Number.isFinite(item.gate) ? Math.max(20, Math.min(95, Math.round(item.gate))) : 65,
-          octave: Number.isFinite(item.octave) ? Math.round(item.octave) : null,
-          grid: normalizeGrid(item.grid),
-        }));
-    }
-    base.activeSavedId =
-      typeof raw.activeSavedId === 'string' && base.saved.some((p) => p.id === raw.activeSavedId)
-        ? raw.activeSavedId
-        : null;
     return base;
   }
 
@@ -125,8 +97,8 @@
         <button type="button" class="seg-btn" data-page="1">B (17–32)</button>
       </div>
       <label class="sseq-gate">GATE <span></span><input type="range" min="20" max="95" step="1" /></label>
-      <input type="text" class="sseq-name-input" placeholder="Pattern name…" maxlength="24" />
-      <button type="button" class="btn-mini sseq-save" title="Save current synth sequence">SAVE</button>
+      <input type="text" class="sseq-name-input" placeholder="Loop name…" maxlength="24" />
+      <button type="button" class="btn-mini sseq-save" title="Record current synth audio as a frozen loop">SAVE LOOP</button>
       <button type="button" class="btn-mini sseq-new" title="Start a new blank sequence">+ NEW</button>
       <button type="button" class="btn-mini sseq-clear">CLEAR</button>
     `;
@@ -141,12 +113,6 @@
     const saveBtn = bar.querySelector('.sseq-save');
     const newBtn = bar.querySelector('.sseq-new');
     const clearBtn = bar.querySelector('.sseq-clear');
-
-    const bankEl = document.createElement('div');
-    bankEl.className = 'sseq-bank';
-    bankEl.innerHTML = '<span class="sseq-bank-label">SAVED</span><div class="sseq-slots"></div>';
-    root.appendChild(bankEl);
-    const slotsEl = bankEl.querySelector('.sseq-slots');
 
     const rulerEl = document.createElement('div');
     rulerEl.className = 'sseq-ruler';
@@ -180,84 +146,6 @@
       for (let semi = 0; semi < NUM_ROWS; semi++) {
         if (rowLabels[semi]) rowLabels[semi].textContent = formatNoteName(oct, semi);
       }
-    }
-
-    function nextAutoName() {
-      const used = new Set(seq.saved.map((p) => p.name));
-      let n = 1;
-      while (used.has(`M${n}`)) n += 1;
-      return `M${n}`;
-    }
-
-    function renderSavedBank() {
-      slotsEl.innerHTML = '';
-      if (seq.saved.length === 0) {
-        const empty = document.createElement('span');
-        empty.className = 'sseq-empty';
-        empty.textContent = 'Draw a melody and click SAVE';
-        slotsEl.appendChild(empty);
-        return;
-      }
-      seq.saved.forEach((pat) => {
-        const wrap = document.createElement('div');
-        wrap.className = 'sseq-pat-wrap';
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'pat-btn sseq-pat-btn' + (pat.id === seq.activeSavedId ? ' active' : '');
-        btn.textContent = pat.name;
-        btn.title = `Load ${pat.name} (${pat.length} steps)`;
-        btn.addEventListener('click', () => {
-          backend.stopAll();
-          seq.grid = cloneGrid(pat.grid);
-          seq.length = pat.length;
-          seq.page = 0;
-          seq.gate = pat.gate;
-          seq.activeSavedId = pat.id;
-          if (Number.isFinite(pat.octave) && backend.setOctave) {
-            backend.setOctave(pat.octave);
-          }
-          if (hasAnyNote(seq)) seq.enabled = true;
-          syncControlsUI();
-          renderGrid();
-          renderSavedBank();
-          saveAllState();
-        });
-
-        const del = document.createElement('button');
-        del.type = 'button';
-        del.className = 'sseq-pat-del';
-        del.textContent = '×';
-        del.title = `Delete ${pat.name}`;
-        del.addEventListener('click', () => {
-          seq.saved = seq.saved.filter((item) => item.id !== pat.id);
-          if (seq.activeSavedId === pat.id) seq.activeSavedId = null;
-          renderSavedBank();
-          saveAllState();
-        });
-
-        wrap.appendChild(btn);
-        wrap.appendChild(del);
-        slotsEl.appendChild(wrap);
-      });
-    }
-
-    function saveCurrentSequence() {
-      const custom = nameInput.value.trim().slice(0, 24);
-      const name = custom || nextAutoName();
-      const entry = {
-        id: 'p_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        name,
-        length: seq.length,
-        gate: seq.gate,
-        octave: backend.getOctave(),
-        grid: cloneGrid(seq.grid),
-      };
-      seq.saved.push(entry);
-      seq.activeSavedId = entry.id;
-      nameInput.value = '';
-      renderSavedBank();
-      saveAllState();
     }
 
     function renderGrid() {
@@ -330,10 +218,6 @@
     function setCell(semi, stepIdx, val, cellEl, shouldAudition) {
       const wasEmpty = !hasAnyNote(seq);
       seq.grid[semi][stepIdx] = val;
-      if (seq.activeSavedId !== null) {
-        seq.activeSavedId = null;
-        renderSavedBank();
-      }
       cellEl.classList.remove('v1', 'v2');
       if (val > 0) {
         cellEl.classList.add(`v${val}`);
@@ -344,6 +228,44 @@
         if (shouldAudition) backend.audition(semi);
       }
       saveAllState();
+    }
+
+    async function saveFrozenLoop() {
+      if (!hasAnyNote(seq)) {
+        if (tekno.setStatus) tekno.setStatus('Draw at least one note before saving a synth loop');
+        return;
+      }
+      if (!backend.renderLoopOffline || !window.__synthLoops) return;
+
+      const origText = saveBtn.textContent;
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'REC…';
+      try {
+        const result = await backend.renderLoopOffline({
+          grid: seq.grid,
+          length: seq.length,
+          gate: seq.gate,
+        });
+        const name = nameInput.value.trim().slice(0, 24) || window.__synthLoops.nextName(id);
+        window.__synthLoops.addLoop({
+          name,
+          source: id,
+          buffer: result.buffer,
+          steps: result.steps,
+          bpm: result.bpm,
+        });
+        nameInput.value = '';
+        // Mute live synth sequencer so the frozen loop plays cleanly without doubling
+        seq.enabled = false;
+        backend.stopAll();
+        syncToggleUI();
+        saveAllState();
+      } catch (err) {
+        if (tekno.setStatus) tekno.setStatus('Synth loop recording error: ' + err.message);
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = origText;
+      }
     }
 
     document.addEventListener('mouseup', () => {
@@ -385,29 +307,25 @@
       saveAllState();
     });
 
-    saveBtn.addEventListener('click', saveCurrentSequence);
+    saveBtn.addEventListener('click', saveFrozenLoop);
     nameInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        saveCurrentSequence();
+        saveFrozenLoop();
       }
     });
 
     newBtn.addEventListener('click', () => {
       seq.grid = emptyGrid();
-      seq.activeSavedId = null;
       backend.stopAll();
       renderGrid();
-      renderSavedBank();
       saveAllState();
     });
 
     clearBtn.addEventListener('click', () => {
       seq.grid = emptyGrid();
-      seq.activeSavedId = null;
       backend.stopAll();
       renderGrid();
-      renderSavedBank();
       saveAllState();
     });
 
@@ -441,10 +359,9 @@
     });
 
     syncControlsUI();
-    renderSavedBank();
     renderGrid();
 
-    return { state: seq, renderGrid, renderSavedBank };
+    return { state: seq, renderGrid, saveFrozenLoop };
   }
 
   // Simple Synth backend
@@ -462,6 +379,7 @@
           tekno.synth.playScheduled(semi, time, gateSec, v === 2 ? 1.15 : 0.85);
         },
         stopAll: () => tekno.synth.stopAll(),
+        renderLoopOffline: (opts) => tekno.synth.renderLoopOffline(opts),
       },
     });
   }
@@ -531,6 +449,7 @@
           surgeTimers.set(midiKey, entry);
         },
         stopAll: stopAllSurge,
+        renderLoopOffline: (opts) => surge.renderLoopOffline(opts),
       },
     });
   }

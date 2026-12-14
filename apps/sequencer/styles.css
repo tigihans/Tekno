@@ -887,63 +887,89 @@ input[type="range"]::-webkit-slider-thumb:hover {
   color: var(--click);
 }
 
-.sseq-bank {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  padding: 0.35rem 0 0.45rem;
-  margin-bottom: 0.35rem;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-}
-
-.sseq-bank-label {
-  font-family: var(--mono);
-  font-size: 0.58rem;
-  letter-spacing: 0.12em;
-  color: var(--muted);
-}
-
-.sseq-slots {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.sseq-empty {
-  font-family: var(--mono);
-  font-size: 0.62rem;
-  color: var(--muted);
-}
-
-.sseq-pat-wrap {
-  display: inline-flex;
-  align-items: center;
-}
-
-.sseq-pat-btn {
-  padding: 0.22rem 0.5rem;
-  font-size: 0.65rem;
-  border-radius: 5px 0 0 5px;
-}
-
-.sseq-pat-del {
-  appearance: none;
+/* ---------- Frozen Synth Loops Section ---------- */
+.loops-section {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-left: 0;
-  border-radius: 0 5px 5px 0;
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  line-height: 1;
-  padding: 0.22rem 0.36rem;
-  cursor: pointer;
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  margin-bottom: 0.65rem;
 }
 
-.sseq-pat-del:hover {
+.loops-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.45rem;
+}
+
+.loops-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.loops-empty {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  color: var(--muted);
+  padding: 0.3rem 0.1rem;
+}
+
+.loop-row {
+  --row-color: var(--click);
+}
+
+.loop-row.loop-src-surge {
+  --row-color: var(--kick);
+}
+
+.loop-meta .pad-trigger {
+  width: 132px;
+}
+
+.loop-del-btn:hover {
   color: var(--kick);
-  border-color: var(--border-hi);
+  border-color: var(--kick);
+}
+
+.loop-wave-wrap {
+  position: relative;
+  height: 34px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.loop-wave {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.loop-playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+}
+
+.loop-meta-tag {
+  position: absolute;
+  right: 6px;
+  bottom: 3px;
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  background: rgba(15, 17, 21, 0.72);
+  padding: 1px 5px;
+  border-radius: 3px;
+  pointer-events: none;
 }

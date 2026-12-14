@@ -1,0 +1,482 @@
+// Frozen Synth Loops — immutable recorded audio loops synced to main transport
+(function () {
+  const tekno = window.__tekno;
+  if (!tekno) return;
+
+  const DB_NAME = 'tekno_synth_loops_v1';
+  const STORE_NAME = 'loops';
+  const listEl = document.getElementById('synthLoopsList');
+  const countEl = document.getElementById('synthLoopsCount');
+
+  const loops = [];
+  const busMap = new Map();       // id -> { gain, dlySend, revSend, ctx }
+  const activeSrcMap = new Map(); // id -> AudioBufferSourceNode
+  const previewSrcMap = new Map();// id -> AudioBufferSourceNode
+  const playheadEls = new Map();  // id -> HTMLElement
+
+  function openDb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function dbPut(record) {
+    const db = await openDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(record);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); resolve(); };
+      } catch (_) {
+        db.close();
+        resolve();
+      }
+    });
+  }
+
+  async function dbDelete(id) {
+    const db = await openDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); resolve(); };
+      } catch (_) {
+        db.close();
+        resolve();
+      }
+    });
+  }
+
+  async function dbLoadAll() {
+    const db = await openDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => {
+          const rows = Array.isArray(req.result) ? req.result : [];
+          db.close();
+          resolve(rows);
+        };
+        req.onerror = () => { db.close(); resolve([]); };
+      } catch (_) {
+        db.close();
+        resolve([]);
+      }
+    });
+  }
+
+  function serializeLoop(loop) {
+    return {
+      id: loop.id,
+      name: loop.name,
+      source: loop.source,
+      steps: loop.steps,
+      bpm: loop.bpm,
+      sampleRate: loop.sampleRate,
+      left: loop.left,
+      right: loop.right,
+      vol: loop.vol,
+      mute: loop.mute,
+      delayOn: loop.delayOn,
+      revOn: loop.revOn,
+      createdAt: loop.createdAt,
+    };
+  }
+
+  function getLoopBuffer(loop, ctx) {
+    if (loop.buffer && loop.bufferCtx === ctx) return loop.buffer;
+    const len = loop.left.length;
+    const buf = ctx.createBuffer(2, len, loop.sampleRate);
+    buf.getChannelData(0).set(loop.left);
+    buf.getChannelData(1).set(loop.right);
+    loop.buffer = buf;
+    loop.bufferCtx = ctx;
+    return buf;
+  }
+
+  function ensureLoopBus(loop, ctx) {
+    let bus = busMap.get(loop.id);
+    if (bus && bus.ctx === ctx) return bus;
+    const gain = ctx.createGain();
+    const dlySend = ctx.createGain();
+    const revSend = ctx.createGain();
+    gain.connect(tekno.drive());
+    gain.connect(dlySend);
+    dlySend.connect(tekno.delay());
+    gain.connect(revSend);
+    revSend.connect(tekno.reverb());
+    bus = { gain, dlySend, revSend, ctx };
+    busMap.set(loop.id, bus);
+    syncLoopBus(loop);
+    return bus;
+  }
+
+  function syncLoopBus(loop) {
+    const bus = busMap.get(loop.id);
+    if (!bus) return;
+    const now = bus.ctx.currentTime;
+    const targetVol = loop.mute ? 0 : loop.vol;
+    bus.gain.gain.setTargetAtTime(targetVol, now, 0.01);
+    bus.dlySend.gain.setTargetAtTime(loop.delayOn ? 0.34 : 0, now, 0.01);
+    bus.revSend.gain.setTargetAtTime(loop.revOn ? 0.28 : 0, now, 0.01);
+  }
+
+  function stopLoopSource(id, time) {
+    const src = activeSrcMap.get(id);
+    if (!src) return;
+    activeSrcMap.delete(id);
+    try {
+      src.stop(time || 0);
+    } catch (_) {}
+  }
+
+  function stopPreviewSource(id) {
+    const src = previewSrcMap.get(id);
+    if (!src) return;
+    previewSrcMap.delete(id);
+    try {
+      src.stop();
+    } catch (_) {}
+  }
+
+  function drawWaveform(canvas, loop) {
+    const w = canvas.width || 480;
+    const h = canvas.height || 34;
+    const g = canvas.getContext('2d');
+    if (!g) return;
+    g.clearRect(0, 0, w, h);
+
+    const bars = 96;
+    const left = loop.left;
+    const right = loop.right;
+    const step = Math.max(1, Math.floor(left.length / bars));
+    const mid = h / 2;
+    g.fillStyle = loop.source === 'surge' ? 'rgba(255, 94, 58, 0.78)' : 'rgba(62, 224, 156, 0.78)';
+
+    const barW = w / bars;
+    for (let b = 0; b < bars; b++) {
+      const start = b * step;
+      const end = Math.min(left.length, start + step);
+      let peak = 0;
+      for (let i = start; i < end; i++) {
+        const s = Math.max(Math.abs(left[i]), Math.abs(right[i]));
+        if (s > peak) peak = s;
+      }
+      const bh = Math.max(2, peak * (h - 4));
+      g.fillRect(b * barW + 0.5, mid - bh / 2, Math.max(1, barW - 1.5), bh);
+    }
+  }
+
+  function updateCountLabel() {
+    if (!countEl) return;
+    countEl.textContent =
+      loops.length === 0
+        ? 'frozen audio loops · independent of live synth changes'
+        : `${loops.length} frozen audio loop${loops.length === 1 ? '' : 's'} · synced & independent of synth edits`;
+  }
+
+  function renderLoops() {
+    updateCountLabel();
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    playheadEls.clear();
+
+    if (loops.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'loops-empty';
+      empty.innerHTML = 'No recorded synth loops yet &mdash; draw a melody in Simple Synth or Surge XT and click <b>SAVE LOOP</b>.';
+      listEl.appendChild(empty);
+      return;
+    }
+
+    loops.forEach((loop) => {
+      const row = document.createElement('div');
+      row.className = `track-row loop-row loop-src-${loop.source}` + (loop.mute ? ' muted' : '');
+      row.dataset.lid = loop.id;
+
+      const meta = document.createElement('div');
+      meta.className = 'track-meta loop-meta';
+      meta.innerHTML = `
+        <button type="button" class="pad-trigger" data-audition title="Preview ${loop.name}">
+          <span class="group-dot"></span>
+          <span>${loop.name}</span>
+        </button>
+        <div class="ms-btns">
+          <button type="button" class="tiny-btn ${loop.mute ? 'mute-on' : ''}" data-mute title="Mute Loop">M</button>
+          <button type="button" class="tiny-btn ${loop.delayOn ? 'fx-on' : ''}" data-dly title="Dub Delay Send">D</button>
+          <button type="button" class="tiny-btn ${loop.revOn ? 'rev-on' : ''}" data-rev title="Reverb Send">R</button>
+        </div>
+        <div class="mini-slider-wrap">
+          <input type="range" min="0" max="120" value="${Math.round(loop.vol * 100)}" data-vol title="Loop Volume" />
+          <span>VOL</span>
+        </div>
+        <div class="ms-btns">
+          <button type="button" class="tiny-btn" data-dl title="Download WAV">⬇</button>
+          <button type="button" class="tiny-btn loop-del-btn" data-del title="Delete Loop">×</button>
+        </div>
+      `;
+
+      const audBtn = meta.querySelector('[data-audition]');
+      audBtn.addEventListener('click', async () => {
+        if (previewSrcMap.has(loop.id)) {
+          stopPreviewSource(loop.id);
+          audBtn.classList.remove('fired');
+          return;
+        }
+        await tekno.ensureAudio();
+        const ctx = tekno.ctx();
+        const bus = ensureLoopBus(loop, ctx);
+        const src = ctx.createBufferSource();
+        src.buffer = getLoopBuffer(loop, ctx);
+        src.playbackRate.value = tekno.getBpm() / loop.bpm;
+        src.connect(bus.gain);
+        src.onended = () => {
+          previewSrcMap.delete(loop.id);
+          audBtn.classList.remove('fired');
+        };
+        previewSrcMap.set(loop.id, src);
+        audBtn.classList.add('fired');
+        src.start(ctx.currentTime);
+      });
+
+      meta.querySelector('[data-mute]').addEventListener('click', (e) => {
+        loop.mute = !loop.mute;
+        e.currentTarget.classList.toggle('mute-on', loop.mute);
+        row.classList.toggle('muted', loop.mute);
+        syncLoopBus(loop);
+        dbPut(serializeLoop(loop));
+      });
+
+      meta.querySelector('[data-dly]').addEventListener('click', (e) => {
+        loop.delayOn = !loop.delayOn;
+        e.currentTarget.classList.toggle('fx-on', loop.delayOn);
+        syncLoopBus(loop);
+        dbPut(serializeLoop(loop));
+      });
+
+      meta.querySelector('[data-rev]').addEventListener('click', (e) => {
+        loop.revOn = !loop.revOn;
+        e.currentTarget.classList.toggle('rev-on', loop.revOn);
+        syncLoopBus(loop);
+        dbPut(serializeLoop(loop));
+      });
+
+      meta.querySelector('[data-vol]').addEventListener('input', (e) => {
+        loop.vol = Number(e.target.value) / 100;
+        syncLoopBus(loop);
+        dbPut(serializeLoop(loop));
+      });
+
+      meta.querySelector('[data-dl]').addEventListener('click', async () => {
+        await tekno.ensureAudio();
+        const buf = getLoopBuffer(loop, tekno.ctx());
+        const blob = tekno.audioBufferToWavBlob(buf);
+        const a = document.createElement('a');
+        const safe = loop.name.replace(/[^a-z0-9]+/gi, '_');
+        a.href = URL.createObjectURL(blob);
+        a.download = `TEkno_${safe}_${loop.bpm}BPM.wav`;
+        a.click();
+      });
+
+      meta.querySelector('[data-del]').addEventListener('click', () => {
+        stopLoopSource(loop.id);
+        stopPreviewSource(loop.id);
+        busMap.delete(loop.id);
+        const idx = loops.findIndex((l) => l.id === loop.id);
+        if (idx >= 0) loops.splice(idx, 1);
+        dbDelete(loop.id);
+        renderLoops();
+      });
+
+      const waveWrap = document.createElement('div');
+      waveWrap.className = 'loop-wave-wrap';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'loop-wave';
+      canvas.width = 480;
+      canvas.height = 34;
+      drawWaveform(canvas, loop);
+
+      const ph = document.createElement('div');
+      ph.className = 'loop-playhead';
+      ph.hidden = true;
+      playheadEls.set(loop.id, ph);
+
+      const tag = document.createElement('span');
+      tag.className = 'loop-meta-tag';
+      tag.textContent = `${loop.source.toUpperCase()} · ${loop.steps} ST · ${loop.bpm} BPM`;
+
+      waveWrap.appendChild(canvas);
+      waveWrap.appendChild(ph);
+      waveWrap.appendChild(tag);
+
+      row.appendChild(meta);
+      row.appendChild(waveWrap);
+      listEl.appendChild(row);
+    });
+  }
+
+  tekno.onStep((stepIdx, time) => {
+    const ctx = tekno.ctx();
+    if (!ctx) return;
+    const curBpm = tekno.getBpm();
+    loops.forEach((loop) => {
+      if (stepIdx % loop.steps !== 0) return;
+      stopLoopSource(loop.id, time);
+      const bus = ensureLoopBus(loop, ctx);
+      const src = ctx.createBufferSource();
+      src.buffer = getLoopBuffer(loop, ctx);
+      src.playbackRate.value = curBpm / loop.bpm;
+      src.connect(bus.gain);
+      src.onended = () => {
+        if (activeSrcMap.get(loop.id) === src) activeSrcMap.delete(loop.id);
+      };
+      activeSrcMap.set(loop.id, src);
+      src.start(time);
+    });
+  });
+
+  tekno.onStop(() => {
+    loops.forEach((loop) => stopLoopSource(loop.id));
+  });
+
+  tekno.onPlayhead((stepIdx) => {
+    loops.forEach((loop) => {
+      const ph = playheadEls.get(loop.id);
+      if (!ph) return;
+      if (stepIdx === null || loop.mute) {
+        ph.hidden = true;
+        return;
+      }
+      ph.hidden = false;
+      const pct = ((stepIdx % loop.steps) / loop.steps) * 100;
+      ph.style.left = `${pct}%`;
+    });
+  });
+
+  function nextName(source) {
+    const prefix = source === 'surge' ? 'Surge Loop' : 'Simple Loop';
+    const used = new Set(loops.map((l) => l.name));
+    let n = 1;
+    while (used.has(`${prefix} ${n}`)) n += 1;
+    return `${prefix} ${n}`;
+  }
+
+  function addLoop({ name, source, buffer, steps, bpm }) {
+    const left = new Float32Array(buffer.getChannelData(0));
+    const right = buffer.numberOfChannels > 1 ? new Float32Array(buffer.getChannelData(1)) : new Float32Array(left);
+    const loop = {
+      id: 'loop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      name: (name || '').trim().slice(0, 24) || nextName(source),
+      source,
+      steps,
+      bpm,
+      sampleRate: buffer.sampleRate,
+      left,
+      right,
+      buffer,
+      bufferCtx: tekno.ctx(),
+      vol: 0.9,
+      mute: false,
+      delayOn: false,
+      revOn: false,
+      createdAt: Date.now(),
+    };
+    loops.push(loop);
+    dbPut(serializeLoop(loop));
+    renderLoops();
+    if (tekno.setStatus) {
+      tekno.setStatus(`Recorded frozen synth loop "${loop.name}" (${steps} steps @ ${bpm} BPM)`);
+    }
+    return loop;
+  }
+
+  function renderOffline(offCtx, nodes, totalSteps, stepDurationFn, targetBpm) {
+    loops.forEach((loop) => {
+      if (loop.mute) return;
+      const buf = offCtx.createBuffer(2, loop.left.length, loop.sampleRate);
+      buf.getChannelData(0).set(loop.left);
+      buf.getChannelData(1).set(loop.right);
+
+      const gain = offCtx.createGain();
+      gain.gain.value = loop.vol;
+      gain.connect(nodes.drive);
+      if (loop.delayOn) {
+        const dg = offCtx.createGain();
+        dg.gain.value = 0.34;
+        gain.connect(dg);
+        dg.connect(nodes.delay);
+      }
+      if (loop.revOn) {
+        const rg = offCtx.createGain();
+        rg.gain.value = 0.28;
+        gain.connect(rg);
+        rg.connect(nodes.reverb);
+      }
+
+      let t = 0;
+      for (let s = 0; s < totalSteps; s++) {
+        if (s % loop.steps === 0) {
+          const src = offCtx.createBufferSource();
+          src.buffer = buf;
+          src.playbackRate.value = targetBpm / loop.bpm;
+          src.connect(gain);
+          src.start(t);
+        }
+        t += stepDurationFn(s);
+      }
+    });
+  }
+
+  dbLoadAll().then((rows) => {
+    if (!rows.length) return;
+    rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    rows.forEach((r) => {
+      if (!r || !r.left || !r.sampleRate) return;
+      loops.push({
+        id: r.id,
+        name: r.name || 'Synth Loop',
+        source: r.source === 'surge' ? 'surge' : 'simple',
+        steps: [8, 16, 32].includes(r.steps) ? r.steps : 16,
+        bpm: Number.isFinite(r.bpm) ? r.bpm : 132,
+        sampleRate: r.sampleRate,
+        left: r.left instanceof Float32Array ? r.left : new Float32Array(r.left),
+        right: r.right instanceof Float32Array ? r.right : new Float32Array(r.right || r.left),
+        buffer: null,
+        bufferCtx: null,
+        vol: Number.isFinite(r.vol) ? r.vol : 0.9,
+        mute: Boolean(r.mute),
+        delayOn: Boolean(r.delayOn),
+        revOn: Boolean(r.revOn),
+        createdAt: r.createdAt || 0,
+      });
+    });
+    renderLoops();
+  });
+
+  window.__synthLoops = {
+    addLoop,
+    nextName,
+    renderOffline,
+    getLoops: () => loops,
+  };
+})();

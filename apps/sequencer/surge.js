@@ -13,6 +13,8 @@
   let node = null;
   const st = { dly: 25, rev: 25, vol: 80, octave: 3 };
   let dlySend = null, revSend = null, outGain = null;
+  const BUF = 1024;
+  let pl = 0, pr = 0, offlineBusy = false;
   let octValEl = null;
   const octListeners = new Set();
 
@@ -45,14 +47,21 @@
       outGain.connect(dlySend); dlySend.connect(window.__tekno.delay());
       outGain.connect(revSend); revSend.connect(window.__tekno.reverb());
 
-      const BUF = 1024;
-      const pl = call('surge_alloc', 'number', [BUF]), pr = call('surge_alloc', 'number', [BUF]);
+      pl = call('surge_alloc', 'number', [BUF]);
+      pr = call('surge_alloc', 'number', [BUF]);
       node = ctx.createScriptProcessor(BUF, 0, 2);
       node.onaudioprocess = (e) => {
+        const outL = e.outputBuffer.getChannelData(0);
+        const outR = e.outputBuffer.getChannelData(1);
+        if (offlineBusy) {
+          outL.fill(0);
+          outR.fill(0);
+          return;
+        }
         call('surge_render', null, [pl, pr, BUF]);
         const heap = S.HEAPF32 || new Float32Array(S.wasmMemory ? S.wasmMemory.buffer : S.HEAPU8.buffer);
-        e.outputBuffer.getChannelData(0).set(new Float32Array(heap.buffer, pl, BUF));
-        e.outputBuffer.getChannelData(1).set(new Float32Array(heap.buffer, pr, BUF));
+        outL.set(new Float32Array(heap.buffer, pl, BUF));
+        outR.set(new Float32Array(heap.buffer, pr, BUF));
       };
       node.connect(outGain);
       status.textContent = `ready \u00b7 ${n} presets`;
@@ -154,9 +163,87 @@
     bend: (v) => { if (S) { const i = pidx('Osc 1 Pitch'); if (i >= 0) call('surge_set_param01', null, [i, 0.5 + v * 0.08]); } },
     mod: (v) => { if (S) { const i = pidx('Filter 1 Cutoff'); if (i >= 0) call('surge_set_param01', null, [i, v]); } },
   };
+  async function renderLoopOffline({ grid, length, gate }) {
+    await boot();
+    const ctx = window.__tekno.ctx();
+    const sr = ctx.sampleRate;
+    const stepDurFn = window.__tekno.stepDuration;
+
+    let loopDur = 0;
+    for (let s = 0; s < length; s++) loopDur += stepDurFn(s);
+    const loopSamples = Math.max(1, Math.round(loopDur * sr));
+
+    // Build sorted MIDI events across 2 full passes so pass 2 captures seamless tail wraparound
+    const baseEvents = [];
+    let t = 0;
+    for (let s = 0; s < length; s++) {
+      const dur = stepDurFn(s);
+      const gateSamples = Math.max(1, Math.round(dur * (gate / 100) * sr));
+      const startSample = Math.round(t * sr);
+      for (let semi = 0; semi <= 12; semi++) {
+        const v = grid[semi] ? grid[semi][s] : 0;
+        if (v > 0) {
+          const key = 12 * (st.octave + 1) + semi;
+          const vel = v === 2 ? 120 : 92;
+          baseEvents.push({ sample: startSample, type: 'on', key, vel });
+          baseEvents.push({ sample: startSample + gateSamples, type: 'off', key, vel: 0 });
+        }
+      }
+      t += dur;
+    }
+
+    const events = [];
+    for (let pass = 0; pass < 2; pass++) {
+      const off = pass * loopSamples;
+      baseEvents.forEach((ev) => events.push({ ...ev, sample: ev.sample + off }));
+    }
+    events.sort((a, b) => a.sample - b.sample || (a.type === 'off' ? -1 : 1));
+
+    const loopBuf = ctx.createBuffer(2, loopSamples, sr);
+    const outL = loopBuf.getChannelData(0);
+    const outR = loopBuf.getChannelData(1);
+    const volScale = st.vol / 100;
+
+    offlineBusy = true;
+    try {
+      call('surge_all_off', null, []);
+      let curSample = 0;
+      let evIdx = 0;
+      const totalSamples = loopSamples * 2;
+      while (curSample < totalSamples) {
+        while (evIdx < events.length && events[evIdx].sample <= curSample) {
+          const ev = events[evIdx++];
+          if (ev.type === 'off') call('surge_note_off', null, [ev.key]);
+          else call('surge_note_on', null, [ev.key, ev.vel]);
+        }
+        const nextEv = evIdx < events.length ? events[evIdx].sample : totalSamples;
+        const chunk = Math.max(1, Math.min(BUF, nextEv - curSample, totalSamples - curSample));
+        call('surge_render', null, [pl, pr, chunk]);
+        const heap = S.HEAPF32 || new Float32Array(S.wasmMemory ? S.wasmMemory.buffer : S.HEAPU8.buffer);
+        const srcL = new Float32Array(heap.buffer, pl, chunk);
+        const srcR = new Float32Array(heap.buffer, pr, chunk);
+        for (let i = 0; i < chunk; i++) {
+          const globalIdx = curSample + i;
+          if (globalIdx >= loopSamples && globalIdx < totalSamples) {
+            const dstIdx = globalIdx - loopSamples;
+            outL[dstIdx] = Math.max(-1, Math.min(1, srcL[i] * volScale));
+            outR[dstIdx] = Math.max(-1, Math.min(1, srcR[i] * volScale));
+          }
+        }
+        curSample += chunk;
+      }
+    } finally {
+      call('surge_all_off', null, []);
+      offlineBusy = false;
+    }
+
+    return { buffer: loopBuf, bpm: window.__tekno.getBpm(), steps: length };
+  }
+
   window.__surgeSeq = {
     isReady: () => Boolean(S),
     ensureBoot: () => boot(),
+    renderLoopOffline,
     noteOn: (key, vel) => { if (S) call('surge_note_on', null, [key, Math.max(1, Math.min(127, vel))]); },
     noteOff: (key) => { if (S) call('surge_note_off', null, [key]); },
     allOff: () => { if (S) call('surge_all_off', null, []); },
