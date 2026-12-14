@@ -17,6 +17,16 @@
     return g;
   }
 
+  function ensureGridTracks(grid) {
+    const g = grid && typeof grid === 'object' ? grid : {};
+    KIT.forEach((t) => {
+      if (!Array.isArray(g[t.id]) || g[t.id].length < 32) {
+        g[t.id] = new Array(32).fill(0);
+      }
+    });
+    return g;
+  }
+
   function makePattern(name, entries) {
     const g = emptyGrid();
     for (const [id, steps] of Object.entries(entries)) {
@@ -107,7 +117,10 @@
           if (saved.tracks[id]) Object.assign(state.tracks[id], saved.tracks[id]);
         }
       }
-      state.bank = saved.bank;
+      state.bank = saved.bank.map((pat) => ({
+        ...pat,
+        grid: ensureGridTracks(pat && pat.grid),
+      }));
     } catch (_) {}
   }
 
@@ -225,7 +238,7 @@
 
     applyMasterFx();
 
-    setStatus('Decoding 16 found-sound samples...');
+    setStatus(`Decoding ${KIT.length} found-sound samples...`);
     await Promise.all(
       KIT.map(async (t) => {
         const ab = base64ToArrayBuffer(t.b64);
@@ -522,7 +535,8 @@
         cell.addEventListener('mousedown', (e) => {
           e.preventDefault();
           const stepIdx = state.page * 16 + col;
-          const cur = state.bank[state.activeBank].grid[item.id][stepIdx];
+          const rowSteps = ensureGridTracks(state.bank[state.activeBank].grid)[item.id];
+          const cur = rowSteps[stepIdx] || 0;
           if (e.button === 2 || e.shiftKey) {
             // Cycle Ghost -> Normal -> Accent -> Off
             const next = cur === 0 ? 3 : cur === 3 ? 1 : cur === 1 ? 2 : 0;
@@ -560,7 +574,8 @@
   });
 
   function setStep(tid, stepIdx, val, cellEl) {
-    state.bank[state.activeBank].grid[tid][stepIdx] = val;
+    const grid = ensureGridTracks(state.bank[state.activeBank].grid);
+    grid[tid][stepIdx] = val;
     cellEl.classList.remove('v1', 'v2', 'v3');
     if (val > 0) cellEl.classList.add('v' + val);
     saveState();
@@ -570,7 +585,7 @@
     const grid = state.bank[state.activeBank].grid;
     const offset = state.page * 16;
     document.querySelectorAll('.step-cell').forEach((cell) => {
-      const v = grid[cell.dataset.tid][offset + Number(cell.dataset.col)] || 0;
+      const v = (grid[cell.dataset.tid] && grid[cell.dataset.tid][offset + Number(cell.dataset.col)]) || 0;
       cell.classList.remove('v1', 'v2', 'v3');
       if (v > 0) cell.classList.add('v' + v);
     });
@@ -728,7 +743,7 @@
 
   document.getElementById('pastePatBtn').addEventListener('click', () => {
     if (!clipboardGrid) return setStatus('Copy a pattern first');
-    state.bank[state.activeBank].grid = JSON.parse(JSON.stringify(clipboardGrid));
+    state.bank[state.activeBank].grid = ensureGridTracks(JSON.parse(JSON.stringify(clipboardGrid)));
     saveState();
     syncGridFromState();
     setStatus(`Pasted into ${state.bank[state.activeBank].name}`);
