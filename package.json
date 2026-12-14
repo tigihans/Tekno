@@ -8,6 +8,7 @@
     "dev:open": "node scripts/dev.mjs --open",
     "build:surge": "bash scripts/build-surge.sh",
     "package": "bash scripts/package-app.sh",
-    "new:app": "node scripts/new-app.mjs"
+    "new:app": "node scripts/new-app.mjs",
+    "process:inbox": "node scripts/process-inbox.mjs"
   }
 }

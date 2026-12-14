@@ -8,3 +8,4 @@ apps/sequencer/surge_web.js
 engines/surge-wasm/.toolchain
 daw/**/Backup/
 daw/**/*.asd
+samples/.raw-archive/

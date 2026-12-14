@@ -93,3 +93,6 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, or `engines/surge-wasm/.toolchain`.
 - Keep `apps/sequencer/index.html` standalone and offline-openable via `file://` (do not hardcode dev-server reload scripts into source HTML; `scripts/dev.mjs` injects reload dynamically).
 - Keep the workspace zero-dependency unless explicitly asked to add npm packages.
+
+### Ongoing Inbox Workflow (`samples/inbox/`)
+- Whenever raw audio files are present in `samples/inbox/`, run `npm run process:inbox` to trim silence, normalize to -1 dBFS, export a 48 kHz mono WAV into `samples/`, embed it into `apps/sequencer/samples.js`, and archive the raw file.
