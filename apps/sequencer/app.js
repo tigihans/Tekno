@@ -339,6 +339,10 @@
   let currentStep = 0;
   let nextNoteTime = 0;
   let schedTimer = null;
+  const stepListeners = new Set();
+  const stopListeners = new Set();
+  const playheadListeners = new Set();
+  const synthOctaveListeners = new Set();
 
   function stepDuration(stepIdx) {
     const base = 60 / state.bpm / 4; // 16th note
@@ -358,6 +362,9 @@
       }
     });
 
+    const dur = stepDuration(stepIdx);
+    stepListeners.forEach((fn) => fn(stepIdx, time, dur));
+
     const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
     setTimeout(() => highlightPlayhead(stepIdx), delayMs);
   }
@@ -375,6 +382,8 @@
     if (isPlaying) {
       clearInterval(schedTimer);
       isPlaying = false;
+      stopAllSynthVoices();
+      stopListeners.forEach((fn) => fn());
       clearPlayhead();
       updatePlayBtn();
     } else {
@@ -601,10 +610,12 @@
   function clearPlayhead() {
     document.querySelectorAll('.playhead').forEach((el) => el.classList.remove('playhead'));
     document.querySelectorAll('.ruler-num.now').forEach((el) => el.classList.remove('now'));
+    playheadListeners.forEach((fn) => fn(null));
   }
 
   function highlightPlayhead(stepIdx) {
     clearPlayhead();
+    playheadListeners.forEach((fn) => fn(stepIdx));
     const pageOfStep = Math.floor(stepIdx / 16);
     if (pageOfStep !== state.page) return;
     const col = stepIdx % 16;
@@ -1056,6 +1067,7 @@
   }
 
   const synthVoices = new Set();
+  const scheduledSynthTimers = new Set();
   let synthLastFreq = null;
 
   function releaseVoice(v, t) {
@@ -1075,9 +1087,9 @@
     v.oscs[0].onended = () => synthVoices.delete(v);
   }
 
-  async function synthNoteOn(semi) {
-    await ensureAudio();
-    const s = synthState, now = audioCtx.currentTime;
+  function triggerSynthVoice(semi, startTime, vel = 1) {
+    const s = synthState;
+    const now = startTime;
     if (s.mono) synthVoices.forEach((v) => releaseVoice(v, now));
     const midi = 12 * (s.octave + 1) + semi + s.transpose;
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
@@ -1121,7 +1133,7 @@
     comp.gain.value = 1 / (0.7 + (s.drive / 100) * 0.6) * (1 + (s.res / 100) * 0.5);
 
     const amp = audioCtx.createGain();
-    const peak = 0.4;
+    const peak = 0.4 * vel;
     const aA = tms(s.aA) / 1000, aD = tms(s.aD) / 1000;
     const aAc = Math.max(aA, 0.004); // anti-click
     amp.gain.setValueAtTime(0, now);
@@ -1162,6 +1174,35 @@
     const voice = { oscs, lfo, fmod, amp, flt, semi, released: false };
     synthVoices.add(voice);
     return voice;
+  }
+
+  async function synthNoteOn(semi) {
+    await ensureAudio();
+    return triggerSynthVoice(semi, audioCtx.currentTime, 1);
+  }
+
+  function synthPlayScheduled(semi, startTime, gateSec, vel = 0.85) {
+    if (!audioCtx) return;
+    const voice = triggerSynthVoice(semi, startTime, vel);
+    const offTime = startTime + Math.max(0.02, gateSec);
+    const delayMs = Math.max(0, (offTime - audioCtx.currentTime) * 1000 - 15);
+    const tid = setTimeout(() => {
+      scheduledSynthTimers.delete(tid);
+      releaseVoice(voice, Math.max(offTime, audioCtx.currentTime));
+    }, delayMs);
+    scheduledSynthTimers.add(tid);
+  }
+
+  function stopAllSynthVoices() {
+    scheduledSynthTimers.forEach((tid) => clearTimeout(tid));
+    scheduledSynthTimers.clear();
+    const now = audioCtx ? audioCtx.currentTime : 0;
+    synthVoices.forEach((v) => releaseVoice(v, now));
+  }
+
+  async function synthAudition(semi) {
+    await ensureAudio();
+    synthPlayScheduled(semi, audioCtx.currentTime, 0.18, 0.85);
   }
 
   function synthNoteOff(voice) { if (voice) releaseVoice(voice, audioCtx.currentTime); }
@@ -1230,7 +1271,7 @@
           row.innerHTML = `<label>${label}</label><div class="seg-group"><button class="seg-btn">-</button><span class="oct-val"></span><button class="seg-btn">+</button></div>`;
           const [dn, up] = row.querySelectorAll('.seg-btn'), ov = row.querySelector('.oct-val');
           ov.textContent = synthState.octave;
-          const set = (d) => { synthState.octave = Math.max(0, Math.min(6, synthState.octave + d)); ov.textContent = synthState.octave; saveSynth(); };
+          const set = (d) => { synthState.octave = Math.max(0, Math.min(6, synthState.octave + d)); ov.textContent = synthState.octave; saveSynth(); synthOctaveListeners.forEach((fn) => fn(synthState.octave)); };
           dn.addEventListener('click', () => set(-1)); up.addEventListener('click', () => set(1));
         }
         sec.appendChild(row);
@@ -1283,6 +1324,16 @@
     drive: () => driveNode,
     delay: () => delayNode,
     reverb: () => reverbConvolver,
+    onStep: (fn) => stepListeners.add(fn),
+    onStop: (fn) => stopListeners.add(fn),
+    onPlayhead: (fn) => playheadListeners.add(fn),
+    synth: {
+      playScheduled: synthPlayScheduled,
+      audition: synthAudition,
+      stopAll: stopAllSynthVoices,
+      getOctave: () => synthState.octave,
+      onOctaveChange: (fn) => synthOctaveListeners.add(fn),
+    },
   };
 
   // Init

@@ -699,3 +699,169 @@ input[type="range"]::-webkit-slider-thumb:hover {
 }
 
 .surge-select { width: 100%; background: var(--panel); color: var(--ink); border: 1px solid var(--border-hi); border-radius: 5px; padding: 0.3rem; font-family: var(--mono); font-size: 0.7rem; }
+
+/* ---------- Synth Melodic Piano-Roll Sequencer ---------- */
+.seq-badge {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  padding: 0.14rem 0.45rem;
+  border-radius: 4px;
+  background: rgba(62, 224, 156, 0.16);
+  border: 1px solid var(--click);
+  color: var(--click);
+  font-weight: 600;
+}
+
+.seq-badge[hidden] {
+  display: none;
+}
+
+.synth-seq {
+  background: var(--chassis);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.55rem 0.65rem;
+  margin: 0.55rem 0 0.65rem;
+}
+
+.sseq-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-bottom: 0.45rem;
+}
+
+.sseq-title {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  color: var(--perc);
+  margin-right: 0.2rem;
+}
+
+.sseq-toggle.active {
+  background: rgba(62, 224, 156, 0.18);
+  border-color: var(--click);
+  color: var(--click);
+  font-weight: 600;
+}
+
+.sseq-gate {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  color: var(--muted);
+  margin-left: auto;
+}
+
+.sseq-gate span {
+  color: var(--ink);
+  min-width: 28px;
+}
+
+.sseq-gate input[type="range"] {
+  width: 72px;
+}
+
+.sseq-ruler,
+.sseq-grid {
+  display: grid;
+  grid-template-columns: 44px repeat(var(--sseq-cols, 16), 1fr);
+  gap: 3px;
+}
+
+.sseq-ruler {
+  margin-bottom: 3px;
+}
+
+.sseq-rnum {
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+  text-align: center;
+  padding: 0.08rem 0;
+  border-radius: 3px;
+}
+
+.sseq-rnum.downbeat {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.sseq-rnum.playhead {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.sseq-note-lbl {
+  appearance: none;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  height: 17px;
+  padding: 0 0.25rem;
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  align-items: center;
+}
+
+.sseq-note-lbl.is-black {
+  background: #14171d;
+  color: var(--muted);
+}
+
+.sseq-note-lbl:hover {
+  border-color: var(--border-hi);
+  color: var(--perc);
+}
+
+.sseq-cell {
+  height: 17px;
+  border-radius: 3px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.06s ease, border-color 0.06s ease;
+}
+
+.sseq-cell.is-black {
+  background: #13161b;
+}
+
+.sseq-cell.beat-group {
+  background: var(--panel-alt);
+}
+
+.sseq-cell.beat-group.is-black {
+  background: #181c23;
+}
+
+.sseq-cell:hover {
+  border-color: var(--border-hi);
+}
+
+.sseq-cell.v1 {
+  background: rgba(62, 224, 156, 0.55);
+  border-color: var(--click);
+}
+
+.sseq-cell.v2 {
+  background: var(--kick);
+  border-color: #ff9c6e;
+  box-shadow: 0 0 6px rgba(255, 94, 58, 0.45);
+}
+
+.sseq-cell.playhead {
+  outline: 1px solid rgba(255, 255, 255, 0.65);
+  outline-offset: -1px;
+}

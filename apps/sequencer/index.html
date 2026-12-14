@@ -107,9 +107,11 @@
         <span class="synth-caret">&#9656;</span>
         <span class="strip-label">SIMPLE SYNTH</span>
         <span class="synth-sub">Osc &middot; Filter &middot; Envelopes &middot; LFO &middot; Global</span>
+        <span class="seq-badge" id="synthSeqBadge" hidden>SEQ ON</span>
       </button>
       <div class="synth-body" id="synthBody" hidden>
         <div class="synth-grid" id="synthGrid"></div>
+        <div class="synth-seq-slot" id="synthSeqSlot"></div>
         <div class="synth-kbd" id="synthKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
       </div>
     </section>
@@ -120,9 +122,11 @@
         <span class="synth-caret">&#9656;</span>
         <span class="strip-label">SURGE XT ENGINE</span>
         <span class="synth-sub" id="surgeStatus">open-source hybrid synth &middot; 300+ presets &middot; loads on first open (30 MB)</span>
+        <span class="seq-badge" id="surgeSeqBadge" hidden>SEQ ON</span>
       </button>
       <div class="synth-body" id="surgeBody" hidden>
         <div class="synth-grid" id="surgeGrid"></div>
+        <div class="synth-seq-slot" id="surgeSeqSlot"></div>
         <div class="synth-kbd" id="surgeKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
       </div>
     </section>
@@ -155,6 +159,7 @@
   <script src="samples.js"></script>
   <script src="app.js"></script>
   <script src="surge.js"></script>
+  <script src="synth-seq.js"></script>
   <script src="midi.js"></script>
 </body>
 </html>
