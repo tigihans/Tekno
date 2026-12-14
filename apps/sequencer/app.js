@@ -1222,6 +1222,17 @@
     ['g', 7, 0], ['y', 8, 1], ['h', 9, 0], ['u', 10, 1], ['j', 11, 0], ['k', 12, 0],
   ];
 
+  let synthOctValEl = null;
+
+  function setSynthOctave(oct) {
+    const next = Math.max(0, Math.min(6, Math.round(oct)));
+    if (synthState.octave === next) return;
+    synthState.octave = next;
+    if (synthOctValEl) synthOctValEl.textContent = synthState.octave;
+    saveSynth();
+    synthOctaveListeners.forEach((fn) => fn(synthState.octave));
+  }
+
   function initSynthUI() {
     const rack = document.getElementById('synthRack');
     if (!rack) return;
@@ -1270,8 +1281,9 @@
         } else if (type === 'oct') {
           row.innerHTML = `<label>${label}</label><div class="seg-group"><button class="seg-btn">-</button><span class="oct-val"></span><button class="seg-btn">+</button></div>`;
           const [dn, up] = row.querySelectorAll('.seg-btn'), ov = row.querySelector('.oct-val');
+          synthOctValEl = ov;
           ov.textContent = synthState.octave;
-          const set = (d) => { synthState.octave = Math.max(0, Math.min(6, synthState.octave + d)); ov.textContent = synthState.octave; saveSynth(); synthOctaveListeners.forEach((fn) => fn(synthState.octave)); };
+          const set = (d) => setSynthOctave(synthState.octave + d);
           dn.addEventListener('click', () => set(-1)); up.addEventListener('click', () => set(1));
         }
         sec.appendChild(row);
@@ -1332,6 +1344,7 @@
       audition: synthAudition,
       stopAll: stopAllSynthVoices,
       getOctave: () => synthState.octave,
+      setOctave: setSynthOctave,
       onOctaveChange: (fn) => synthOctaveListeners.add(fn),
     },
   };

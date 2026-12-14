@@ -865,3 +865,85 @@ input[type="range"]::-webkit-slider-thumb:hover {
   outline: 1px solid rgba(255, 255, 255, 0.65);
   outline-offset: -1px;
 }
+
+.sseq-name-input {
+  width: 115px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.65rem;
+  padding: 0.24rem 0.45rem;
+  outline: none;
+}
+
+.sseq-name-input:focus {
+  border-color: var(--border-hi);
+}
+
+.sseq-save:hover {
+  border-color: var(--click);
+  color: var(--click);
+}
+
+.sseq-bank {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.35rem 0 0.45rem;
+  margin-bottom: 0.35rem;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.sseq-bank-label {
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+
+.sseq-slots {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.sseq-empty {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--muted);
+}
+
+.sseq-pat-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sseq-pat-btn {
+  padding: 0.22rem 0.5rem;
+  font-size: 0.65rem;
+  border-radius: 5px 0 0 5px;
+}
+
+.sseq-pat-del {
+  appearance: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: 0 5px 5px 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 0.22rem 0.36rem;
+  cursor: pointer;
+}
+
+.sseq-pat-del:hover {
+  color: var(--kick);
+  border-color: var(--border-hi);
+}

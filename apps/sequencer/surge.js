@@ -13,6 +13,7 @@
   let node = null;
   const st = { dly: 25, rev: 25, vol: 80, octave: 3 };
   let dlySend = null, revSend = null, outGain = null;
+  let octValEl = null;
   const octListeners = new Set();
 
   const call = (n, r, a) => S.ccall(n, r, a.map((x) => (typeof x === 'string' ? 'string' : 'number')), a);
@@ -84,7 +85,7 @@
     pre.appendChild(sel);
     const octRow = document.createElement('div'); octRow.className = 'synth-row';
     octRow.innerHTML = '<label>OCTAVE</label><div class="seg-group"><button class="seg-btn">-</button><span class="oct-val"></span><button class="seg-btn">+</button></div>';
-    const [dn, up] = octRow.querySelectorAll('.seg-btn'), ov = octRow.querySelector('.oct-val'); ov.textContent = st.octave;
+    const [dn, up] = octRow.querySelectorAll('.seg-btn'), ov = octRow.querySelector('.oct-val'); ov.textContent = st.octave; octValEl = ov;
     dn.onclick = () => { st.octave = Math.max(0, st.octave - 1); ov.textContent = st.octave; octListeners.forEach((fn) => fn(st.octave)); };
     up.onclick = () => { st.octave = Math.min(7, st.octave + 1); ov.textContent = st.octave; octListeners.forEach((fn) => fn(st.octave)); };
     pre.appendChild(octRow);
@@ -160,6 +161,13 @@
     noteOff: (key) => { if (S) call('surge_note_off', null, [key]); },
     allOff: () => { if (S) call('surge_all_off', null, []); },
     getOctave: () => st.octave,
+    setOctave: (oct) => {
+      const next = Math.max(0, Math.min(7, Math.round(oct)));
+      if (st.octave === next) return;
+      st.octave = next;
+      if (octValEl) octValEl.textContent = st.octave;
+      octListeners.forEach((fn) => fn(st.octave));
+    },
     onOctaveChange: (fn) => octListeners.add(fn),
   };
   window.__surgePanelClose = () => { body.hidden = true; rack.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); };
