@@ -1,0 +1,161 @@
+// Surge XT engine panel. Surge XT (c) Surge Synth Team, GPL-3.0 -- see licenses/SURGE-XT-GPL3.txt
+(function () {
+  const rack = document.getElementById('surgeRack');
+  if (!rack) return;
+  const toggle = document.getElementById('surgeToggle');
+  const body = document.getElementById('surgeBody');
+  const status = document.getElementById('surgeStatus');
+  const grid = document.getElementById('surgeGrid');
+  const kbd = document.getElementById('surgeKbd');
+
+  let S = null;          // wasm module
+  let loading = null;
+  let node = null;
+  const st = { dly: 25, rev: 25, vol: 80, octave: 3 };
+  let dlySend = null, revSend = null, outGain = null;
+
+  const call = (n, r, a) => S.ccall(n, r, a.map((x) => (typeof x === 'string' ? 'string' : 'number')), a);
+
+  function loadScript() {
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'surge_web.js';
+      s.onload = res; s.onerror = () => rej(new Error('surge_web.js not found'));
+      document.head.appendChild(s);
+    });
+  }
+
+  async function boot() {
+    if (loading) return loading;
+    loading = (async () => {
+      status.textContent = 'loading Surge XT (30 MB)…';
+      await window.__tekno.ensureAudio();
+      await loadScript();
+      S = await window.SurgeModule();
+      const ctx = window.__tekno.ctx();
+      const n = call('surge_init', 'number', [ctx.sampleRate]);
+      buildUI(n);
+
+      outGain = ctx.createGain(); outGain.gain.value = st.vol / 100;
+      dlySend = ctx.createGain(); dlySend.gain.value = st.dly / 100;
+      revSend = ctx.createGain(); revSend.gain.value = st.rev / 100;
+      outGain.connect(window.__tekno.drive());
+      outGain.connect(dlySend); dlySend.connect(window.__tekno.delay());
+      outGain.connect(revSend); revSend.connect(window.__tekno.reverb());
+
+      const BUF = 1024;
+      const pl = call('surge_alloc', 'number', [BUF]), pr = call('surge_alloc', 'number', [BUF]);
+      node = ctx.createScriptProcessor(BUF, 0, 2);
+      node.onaudioprocess = (e) => {
+        call('surge_render', null, [pl, pr, BUF]);
+        const heap = S.HEAPF32 || new Float32Array(S.wasmMemory ? S.wasmMemory.buffer : S.HEAPU8.buffer);
+        e.outputBuffer.getChannelData(0).set(new Float32Array(heap.buffer, pl, BUF));
+        e.outputBuffer.getChannelData(1).set(new Float32Array(heap.buffer, pr, BUF));
+      };
+      node.connect(outGain);
+      status.textContent = `ready \u00b7 ${n} presets`;
+    })();
+    return loading;
+  }
+
+  const pidx = (name) => call('surge_param_index', 'number', [name]);
+  const KNOBS = [
+    ['Filter 1 Cutoff', 'CUTOFF'], ['Filter 1 Resonance', 'RESONANCE'], ['Filter 1 FEG Mod Amount', 'FILTER ENV AMT'],
+    ['Amp EG Attack', 'AMP ATTACK'], ['Amp EG Decay', 'AMP DECAY'], ['Amp EG Sustain', 'AMP SUSTAIN'], ['Amp EG Release', 'AMP RELEASE'],
+    ['Filter EG Attack', 'FLT ATTACK'], ['Filter EG Decay', 'FLT DECAY'], ['Filter EG Sustain', 'FLT SUSTAIN'], ['Filter EG Release', 'FLT RELEASE'],
+    ['Osc 1 Shape', 'OSC1 SHAPE'], ['Osc 1 Unison Detune', 'UNISON DETUNE'], ['Osc 1 Sub Mix', 'SUB MIX'],
+  ];
+  const knobEls = [];
+
+  function syncKnobs() {
+    knobEls.forEach(({ idx, inp }) => { inp.value = Math.round(call('surge_get_param01', 'number', [idx]) * 1000); });
+  }
+
+  function buildUI(n) {
+    const sec = (title) => {
+      const d = document.createElement('div'); d.className = 'synth-sec';
+      d.innerHTML = `<div class="synth-sec-title">${title}</div>`; grid.appendChild(d); return d;
+    };
+    const pre = sec('PRESET');
+    const sel = document.createElement('select'); sel.className = 'surge-select';
+    for (let i = 0; i < n; i++) { const o = document.createElement('option'); o.value = i; o.textContent = call('surge_patch_name', 'string', [i]); sel.appendChild(o); }
+    sel.addEventListener('change', () => { call('surge_all_off', null, []); call('surge_load_patch', null, [Number(sel.value)]); syncKnobs(); });
+    pre.appendChild(sel);
+    const octRow = document.createElement('div'); octRow.className = 'synth-row';
+    octRow.innerHTML = '<label>OCTAVE</label><div class="seg-group"><button class="seg-btn">-</button><span class="oct-val"></span><button class="seg-btn">+</button></div>';
+    const [dn, up] = octRow.querySelectorAll('.seg-btn'), ov = octRow.querySelector('.oct-val'); ov.textContent = st.octave;
+    dn.onclick = () => { st.octave = Math.max(0, st.octave - 1); ov.textContent = st.octave; };
+    up.onclick = () => { st.octave = Math.min(7, st.octave + 1); ov.textContent = st.octave; };
+    pre.appendChild(octRow);
+
+    const mix = sec('OUTPUT');
+    [['VOLUME', 'vol', (v) => (outGain.gain.value = v / 100)], ['DLY SEND', 'dly', (v) => (dlySend.gain.value = v / 100)], ['REV SEND', 'rev', (v) => (revSend.gain.value = v / 100)]].forEach(([l, k, fn]) => {
+      const r = document.createElement('div'); r.className = 'synth-row';
+      r.innerHTML = `<label>${l} <span>${st[k]}%</span></label><input type="range" min="0" max="100" value="${st[k]}">`;
+      const i = r.querySelector('input'), s = r.querySelector('span');
+      i.oninput = () => { st[k] = Number(i.value); s.textContent = st[k] + '%'; fn(st[k]); };
+      mix.appendChild(r);
+    });
+
+    const groups = [['FILTER', KNOBS.slice(0, 3)], ['AMP ENVELOPE', KNOBS.slice(3, 7)], ['FILTER ENVELOPE', KNOBS.slice(7, 11)], ['OSCILLATOR 1', KNOBS.slice(11)]];
+    groups.forEach(([t, ks]) => {
+      const s = sec(t);
+      ks.forEach(([name, label]) => {
+        const idx = pidx(name); if (idx < 0) return;
+        const r = document.createElement('div'); r.className = 'synth-row';
+        r.innerHTML = `<label>${label}</label><input type="range" min="0" max="1000" value="500">`;
+        const inp = r.querySelector('input');
+        inp.oninput = () => call('surge_set_param01', null, [idx, Number(inp.value) / 1000]);
+        s.appendChild(r); knobEls.push({ idx, inp });
+      });
+    });
+    const init = [...sel.options].findIndex((o) => /Bass 1$/.test(o.textContent));
+    sel.value = init >= 0 ? init : 0;
+    call('surge_load_patch', null, [Number(sel.value)]);
+    syncKnobs();
+  }
+
+  // Keyboard
+  const KEYS = [['a', 0, 0], ['w', 1, 1], ['s', 2, 0], ['e', 3, 1], ['d', 4, 0], ['f', 5, 0], ['t', 6, 1], ['g', 7, 0], ['y', 8, 1], ['h', 9, 0], ['u', 10, 1], ['j', 11, 0], ['k', 12, 0]];
+  const held = {}, els = {};
+  const on = async (semi) => {
+    if (held[semi] !== undefined) return;
+    await boot();
+    const key = 12 * (st.octave + 1) + semi;
+    held[semi] = key; els[semi].classList.add('active');
+    call('surge_note_on', null, [key, 100]);
+  };
+  const off = (semi) => {
+    const key = held[semi]; if (key === undefined) return;
+    delete held[semi]; els[semi].classList.remove('active');
+    if (S) call('surge_note_off', null, [key]);
+  };
+  KEYS.forEach(([k, semi, black]) => {
+    const b = document.createElement('button'); b.type = 'button';
+    b.className = 'kbd-key' + (black ? ' black' : ''); b.textContent = k.toUpperCase();
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); on(semi); });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, () => off(semi)));
+    els[semi] = b; kbd.appendChild(b);
+  });
+  const map = Object.fromEntries(KEYS.map(([k, s]) => [k, s]));
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || body.hidden) return;
+    const s = map[e.key.toLowerCase()]; if (s !== undefined) on(s);
+  });
+  window.addEventListener('keyup', (e) => { const s = map[e.key.toLowerCase()]; if (s !== undefined) off(s); });
+
+  window.__surgeMidi = {
+    isOpen: () => !body.hidden,
+    on: async (key, vel) => { await boot(); call('surge_note_on', null, [key, Math.max(1, vel)]); },
+    off: (key) => { if (S) call('surge_note_off', null, [key]); },
+    allOff: () => { if (S) call('surge_all_off', null, []); },
+    bend: (v) => { if (S) { const i = pidx('Osc 1 Pitch'); if (i >= 0) call('surge_set_param01', null, [i, 0.5 + v * 0.08]); } },
+    mod: (v) => { if (S) { const i = pidx('Filter 1 Cutoff'); if (i >= 0) call('surge_set_param01', null, [i, v]); } },
+  };
+  window.__surgePanelClose = () => { body.hidden = true; rack.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); };
+  toggle.addEventListener('click', () => {
+    const open = body.hidden;
+    body.hidden = !open; rack.classList.toggle('open', open); toggle.setAttribute('aria-expanded', String(open));
+    if (open) { if (window.__webSynthClose) window.__webSynthClose(); boot().catch((err) => (status.textContent = 'error: ' + err.message)); }
+  });
+})();

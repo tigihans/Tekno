@@ -1,0 +1,10 @@
+.DS_Store
+Icon?
+*.swp
+node_modules/
+releases/*
+!releases/.gitkeep
+apps/sequencer/surge_web.js
+engines/surge-wasm/.toolchain
+daw/**/Backup/
+daw/**/*.asd

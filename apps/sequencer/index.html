@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TEkno — Found-Sound Step Sequencer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="machine">
+    <!-- Top Transport & Master Bar -->
+    <header class="transport">
+      <div class="brand">
+        <span class="led-power"></span>
+        <div>
+          <h1>TEkno <span class="model">FS-16</span></h1>
+          <p class="tagline">Found-Sound Drum Machine &amp; Pattern Sequencer</p>
+        </div>
+      </div>
+
+      <div class="transport-controls">
+        <button class="btn-play" id="playBtn" title="Play / Stop (Space)">
+          <span class="play-icon">▶</span>
+          <span class="play-label">PLAY</span>
+        </button>
+
+        <div class="ctrl-box">
+          <label for="bpmInput">BPM</label>
+          <div class="bpm-row">
+            <input type="number" id="bpmInput" min="80" max="180" value="132" step="1" />
+            <button class="btn-mini" id="tapBtn" title="Tap Tempo">TAP</button>
+          </div>
+        </div>
+
+        <div class="ctrl-box">
+          <label for="swingSlider">SWING <span id="swingVal">8%</span></label>
+          <input type="range" id="swingSlider" min="0" max="45" value="8" />
+        </div>
+
+        <div class="ctrl-box">
+          <label>LENGTH</label>
+          <div class="seg-group">
+            <button class="seg-btn" id="len16Btn">16</button>
+            <button class="seg-btn active" id="len32Btn">32</button>
+          </div>
+        </div>
+
+        <div class="ctrl-box" id="pageBox">
+          <label>BAR PAGE</label>
+          <div class="seg-group">
+            <button class="seg-btn active" id="pageABtn">A (1–16)</button>
+            <button class="seg-btn" id="pageBBtn">B (17–32)</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="export-controls">
+        <button class="btn-action" id="genClicksBtn" title="Generate fresh click &amp; bottle-opener polyrhythm">✦ Gen Clicks</button>
+        <button class="btn-action" id="clearBtn" title="Clear current pattern">Clear</button>
+        <button class="btn-export" id="exportWavBtn" title="Render 4-bar stereo WAV loop with FX">⬇ WAV</button>
+        <button class="btn-export" id="exportMidiBtn" title="Export MIDI file mapped to C1–D#2">⬇ MIDI</button>
+      </div>
+    </header>
+
+    <!-- Pattern Bank + Master Techno FX Strip -->
+    <section class="rack-strip">
+      <div class="bank-panel">
+        <span class="strip-label">PATTERNS</span>
+        <div class="bank-slots" id="bankSlots"></div>
+        <button class="btn-mini" id="copyPatBtn" title="Copy current pattern">COPY</button>
+        <button class="btn-mini" id="pastePatBtn" title="Paste into current pattern">PASTE</button>
+        <button class="btn-mini" id="resetPatBtn" title="Restore factory presets">RESET</button>
+      </div>
+
+      <div class="fx-panel">
+        <span class="strip-label">MASTER FX</span>
+        <div class="fx-knob">
+          <label for="fxFilter">FILTER <span id="fxFilterVal">18 kHz</span></label>
+          <input type="range" id="fxFilter" min="0" max="100" value="96" />
+        </div>
+        <div class="fx-knob">
+          <label for="fxRes">RES <span id="fxResVal">1.5</span></label>
+          <input type="range" id="fxRes" min="0" max="100" value="15" />
+        </div>
+        <div class="fx-knob">
+          <label for="fxDrive">DRIVE <span id="fxDriveVal">18%</span></label>
+          <input type="range" id="fxDrive" min="0" max="100" value="18" />
+        </div>
+        <div class="fx-knob">
+          <label for="fxDelay">DUB DLY <span id="fxDelayVal">34%</span></label>
+          <input type="range" id="fxDelay" min="0" max="100" value="34" />
+        </div>
+        <div class="fx-knob">
+          <label for="fxReverb">REVERB <span id="fxReverbVal">28%</span></label>
+          <input type="range" id="fxReverb" min="0" max="100" value="28" />
+        </div>
+        <div class="fx-knob">
+          <label for="fxMaster">MASTER <span id="fxMasterVal">85%</span></label>
+          <input type="range" id="fxMaster" min="0" max="100" value="85" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Simple Synth (collapsible, Ableton Simpler-style) -->
+    <section class="synth-rack" id="synthRack">
+      <button class="synth-head" id="synthToggle" aria-expanded="false">
+        <span class="synth-caret">&#9656;</span>
+        <span class="strip-label">SIMPLE SYNTH</span>
+        <span class="synth-sub">Osc &middot; Filter &middot; Envelopes &middot; LFO &middot; Global</span>
+      </button>
+      <div class="synth-body" id="synthBody" hidden>
+        <div class="synth-grid" id="synthGrid"></div>
+        <div class="synth-kbd" id="synthKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
+      </div>
+    </section>
+
+    <!-- Surge XT engine (real open-source synth compiled to WebAssembly) -->
+    <section class="synth-rack" id="surgeRack">
+      <button class="synth-head" id="surgeToggle" aria-expanded="false">
+        <span class="synth-caret">&#9656;</span>
+        <span class="strip-label">SURGE XT ENGINE</span>
+        <span class="synth-sub" id="surgeStatus">open-source hybrid synth &middot; 300+ presets &middot; loads on first open (30 MB)</span>
+      </button>
+      <div class="synth-body" id="surgeBody" hidden>
+        <div class="synth-grid" id="surgeGrid"></div>
+        <div class="synth-kbd" id="surgeKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
+      </div>
+    </section>
+
+    <!-- Step Header Ruler -->
+    <div class="grid-header">
+      <div class="track-meta-head">
+        <span>SOUND / PAD</span>
+        <span>MIX &middot; PITCH &middot; DECAY</span>
+      </div>
+      <div class="step-ruler" id="stepRuler"></div>
+    </div>
+
+    <!-- 16-Track Sequencer Grid -->
+    <main class="sequencer" id="sequencer"></main>
+
+    <!-- Footer Tips -->
+    <footer class="statusbar">
+      <span id="midiStatus" class="hints">MIDI: &ndash;</span>
+      <span id="statusMsg">Ready &mdash; 16 recorded found-sound samples loaded (48 kHz)</span>
+      <span class="hints">
+        <kbd>Space</kbd> Play/Stop &middot;
+        <b>Drag</b> to paint steps &middot;
+        <b>Right-click / Shift+click</b> for Accent / Ghost &middot;
+        <kbd>1</kbd>–<kbd>4</kbd> Switch Patterns
+      </span>
+    </footer>
+  </div>
+
+  <script src="samples.js"></script>
+  <script src="app.js"></script>
+  <script src="surge.js"></script>
+  <script src="midi.js"></script>
+</body>
+</html>

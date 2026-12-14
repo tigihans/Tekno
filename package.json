@@ -1,0 +1,13 @@
+{
+  "name": "tekno",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:open": "node scripts/dev.mjs --open",
+    "build:surge": "bash scripts/build-surge.sh",
+    "package": "bash scripts/package-app.sh",
+    "new:app": "node scripts/new-app.mjs"
+  }
+}
