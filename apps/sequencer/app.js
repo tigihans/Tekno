@@ -76,7 +76,55 @@
       makePattern('A4 · Empty', {}),
       makePattern('B1 · Blank', {}),
       makePattern('B2 · Blank', {}),
+      buildFieldKitPattern(),
     ];
+  }
+
+  function buildFieldKitPattern() {
+    return makePattern('B3 · Field Kit', {
+      schiedhaldenstrasse_14: [[0,3],[4,2],[8,3],[12,2],[16,3],[20,2],[24,3],[28,2]],
+      schiedhaldenstrasse_13: [[3,2],[11,1],[19,2],[27,2],[30,3]],
+      schiedhaldenstrasse_9:  [[4,2],[12,2],[20,2],[28,3]],
+      schiedhaldenstrasse_10: [[6,2],[14,2],[22,2],[29,2]],
+      schiedhaldenstrasse_11: [[2,1],[10,2],[18,1],[26,2],[31,2]],
+      schiedhaldenstrasse_12: [[7,2],[15,1],[23,2]],
+      schiedhaldenstrasse_15: [[0,2],[16,2]],
+      treppe_1:               [[2,2],[6,1],[10,2],[14,1],[18,2],[22,1],[26,2],[30,2]],
+    });
+  }
+
+  // Sample Library Organization (selection, group overrides & soft-delete)
+  const SAMPLE_ORG_KEY = 'tekno_sample_org_v1';
+  const GROUPS_ORDER = ['kick', 'perc', 'hat', 'click'];
+  const orgListeners = new Set();
+  let sampleOrg = { hidden: {}, deleted: {}, groups: {} };
+  try {
+    const rawOrg = JSON.parse(localStorage.getItem(SAMPLE_ORG_KEY) || 'null');
+    if (rawOrg && typeof rawOrg === 'object') {
+      if (rawOrg.hidden && typeof rawOrg.hidden === 'object') sampleOrg.hidden = rawOrg.hidden;
+      if (rawOrg.deleted && typeof rawOrg.deleted === 'object') sampleOrg.deleted = rawOrg.deleted;
+      if (rawOrg.groups && typeof rawOrg.groups === 'object') sampleOrg.groups = rawOrg.groups;
+    }
+  } catch (_) {}
+
+  function saveSampleOrg() {
+    try { localStorage.setItem(SAMPLE_ORG_KEY, JSON.stringify(sampleOrg)); } catch (_) {}
+  }
+  function getEffectiveGroup(item) {
+    return sampleOrg.groups[item.id] || item.group;
+  }
+  function isSampleDeleted(id) {
+    return Boolean(sampleOrg.deleted[id]);
+  }
+  function isSampleInKit(id) {
+    return !sampleOrg.deleted[id] && !sampleOrg.hidden[id];
+  }
+  function getVisibleKit() {
+    return KIT.filter((t) => isSampleInKit(t.id)).map((t) => ({ ...t, group: getEffectiveGroup(t) }));
+  }
+  function notifyOrgChanged() {
+    renderSequencer();
+    orgListeners.forEach((fn) => fn());
   }
 
   // Persistent State
@@ -121,6 +169,9 @@
         ...pat,
         grid: ensureGridTracks(pat && pat.grid),
       }));
+      if (!state.bank.some((p) => p && p.name === 'B3 · Field Kit')) {
+        state.bank.push(buildFieldKitPattern());
+      }
     } catch (_) {}
   }
 
@@ -264,6 +315,7 @@
   }
 
   function isTrackAudible(tid) {
+    if (!isSampleInKit(tid)) return false;
     const anySolo = Object.values(state.tracks).some((t) => t.solo);
     const ts = state.tracks[tid];
     if (anySolo) return ts.solo && !ts.mute;
@@ -428,6 +480,7 @@
     playBtn.classList.toggle('playing', isPlaying);
     playBtn.querySelector('.play-icon').textContent = isPlaying ? '■' : '▶';
     playBtn.querySelector('.play-label').textContent = isPlaying ? 'STOP' : 'PLAY';
+    pushTouchBarState();
   }
 
   function renderRuler() {
@@ -459,13 +512,68 @@
     });
   }
 
+  let tbSelectedTrackId = null;
+
+  function postTouchBar(msg) {
+    const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teknoTouchBar;
+    if (handler) {
+      try { handler.postMessage(msg); } catch (_) {}
+    }
+  }
+
+  function pushTouchBarState() {
+    const visible = getVisibleKit();
+    if (!visible.some((t) => t.id === tbSelectedTrackId)) {
+      tbSelectedTrackId = visible[0] ? visible[0].id : null;
+    }
+    const grid = ensureGridTracks(state.bank[state.activeBank] && state.bank[state.activeBank].grid);
+    const offset = state.page * 16;
+    const rowSteps = tbSelectedTrackId && grid[tbSelectedTrackId] ? grid[tbSelectedTrackId] : [];
+    const steps = [];
+    for (let i = 0; i < 16; i++) steps.push(rowSteps[offset + i] || 0);
+    postTouchBar({
+      type: 'syncState',
+      playing: isPlaying,
+      page: state.page,
+      stepsLen: state.stepsLen,
+      selectedTrackId: tbSelectedTrackId || '',
+      tracks: visible.map((t) => ({ id: t.id, label: t.label, group: t.group })),
+      steps,
+    });
+  }
+
+  function selectTouchBarTrack(tid, audition = false) {
+    const visible = getVisibleKit();
+    const item = visible.find((t) => t.id === tid) || visible[0];
+    if (!item) return;
+    tbSelectedTrackId = item.id;
+    document.querySelectorAll('.track-row').forEach((r) => {
+      r.classList.toggle('tb-selected', r.dataset.tid === tbSelectedTrackId);
+    });
+    if (audition) {
+      ensureAudio().then(() => {
+        triggerTrack(item, audioCtx.currentTime, 2);
+        flashPad(item.id);
+      }).catch(() => {});
+    }
+    pushTouchBarState();
+  }
+
   function renderSequencer() {
     seqEl.innerHTML = '';
+    const visibleKit = getVisibleKit();
+    if (!visibleKit.some((t) => t.id === tbSelectedTrackId)) {
+      tbSelectedTrackId = visibleKit[0] ? visibleKit[0].id : null;
+    }
     let prevGroup = null;
-    KIT.forEach((item) => {
+    visibleKit.forEach((item) => {
       const ts = state.tracks[item.id];
       const row = document.createElement('div');
-      row.className = `track-row grp-${item.group}` + (ts.mute ? ' muted' : '') + (prevGroup && prevGroup !== item.group ? ' group-sep' : '');
+      row.className =
+        `track-row grp-${item.group}` +
+        (ts.mute ? ' muted' : '') +
+        (item.id === tbSelectedTrackId ? ' tb-selected' : '') +
+        (prevGroup && prevGroup !== item.group ? ' group-sep' : '');
       row.dataset.tid = item.id;
       prevGroup = item.group;
 
@@ -496,8 +604,9 @@
         </div>
       `;
 
-      // Audition click
+      // Audition click & Touch Bar selection
       meta.querySelector('[data-audition]').addEventListener('click', async () => {
+        selectTouchBarTrack(item.id, false);
         await ensureAudio();
         triggerTrack(item, audioCtx.currentTime, 2);
         flashPad(item.id);
@@ -603,6 +712,7 @@
     cellEl.classList.remove('v1', 'v2', 'v3');
     if (val > 0) cellEl.classList.add('v' + val);
     saveState();
+    if (tid === tbSelectedTrackId) pushTouchBarState();
   }
 
   function syncGridFromState() {
@@ -613,6 +723,7 @@
       cell.classList.remove('v1', 'v2', 'v3');
       if (v > 0) cell.classList.add('v' + v);
     });
+    pushTouchBarState();
   }
 
   function flashPad(tid) {
@@ -622,21 +733,26 @@
     setTimeout(() => btn.classList.remove('fired'), 110);
   }
 
-  function clearPlayhead() {
+  function clearPlayhead(silent = false) {
     document.querySelectorAll('.playhead').forEach((el) => el.classList.remove('playhead'));
     document.querySelectorAll('.ruler-num.now').forEach((el) => el.classList.remove('now'));
     playheadListeners.forEach((fn) => fn(null));
+    if (!silent) postTouchBar({ type: 'playhead', col: -1 });
   }
 
   function highlightPlayhead(stepIdx) {
-    clearPlayhead();
+    clearPlayhead(true);
     playheadListeners.forEach((fn) => fn(stepIdx));
     const pageOfStep = Math.floor(stepIdx / 16);
-    if (pageOfStep !== state.page) return;
+    if (pageOfStep !== state.page) {
+      postTouchBar({ type: 'playhead', col: -1 });
+      return;
+    }
     const col = stepIdx % 16;
     const r = rulerEl.querySelector(`.ruler-num[data-col="${col}"]`);
     if (r) r.classList.add('now');
     document.querySelectorAll(`.step-cell[data-col="${col}"]`).forEach((c) => c.classList.add('playhead'));
+    postTouchBar({ type: 'playhead', col });
   }
 
   // Controls Wiring
@@ -1035,7 +1151,7 @@
       } else {
         togglePlay();
       }
-    } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+    } else if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx < state.bank.length) {
         state.activeBank = idx;
@@ -1485,6 +1601,57 @@
     onStep: (fn) => stepListeners.add(fn),
     onStop: (fn) => stopListeners.add(fn),
     onPlayhead: (fn) => playheadListeners.add(fn),
+    samples: {
+      getAll: () => KIT.map((t) => ({
+        id: t.id,
+        label: t.label,
+        group: getEffectiveGroup(t),
+        inKit: isSampleInKit(t.id),
+        deleted: isSampleDeleted(t.id),
+      })),
+      setInKit: (id, on) => {
+        if (on) delete sampleOrg.hidden[id];
+        else sampleOrg.hidden[id] = true;
+        saveSampleOrg();
+        notifyOrgChanged();
+      },
+      setAllInKit: (on) => {
+        KIT.forEach((t) => {
+          if (isSampleDeleted(t.id)) return;
+          if (on) delete sampleOrg.hidden[t.id];
+          else sampleOrg.hidden[t.id] = true;
+        });
+        saveSampleOrg();
+        notifyOrgChanged();
+      },
+      deleteSample: (id) => {
+        sampleOrg.deleted[id] = true;
+        saveSampleOrg();
+        notifyOrgChanged();
+      },
+      restoreDeleted: () => {
+        sampleOrg.deleted = {};
+        saveSampleOrg();
+        notifyOrgChanged();
+      },
+      cycleGroup: (id) => {
+        const item = KIT.find((t) => t.id === id);
+        if (!item) return;
+        const cur = getEffectiveGroup(item);
+        const next = GROUPS_ORDER[(GROUPS_ORDER.indexOf(cur) + 1) % GROUPS_ORDER.length];
+        sampleOrg.groups[id] = next;
+        saveSampleOrg();
+        notifyOrgChanged();
+      },
+      audition: async (id) => {
+        const item = KIT.find((t) => t.id === id);
+        if (!item) return;
+        await ensureAudio();
+        triggerTrack(item, audioCtx.currentTime, 2);
+        flashPad(item.id);
+      },
+      onOrgChange: (fn) => orgListeners.add(fn),
+    },
     synth: {
       playScheduled: synthPlayScheduled,
       audition: synthAudition,
@@ -1496,9 +1663,40 @@
     },
   };
 
+  window.__teknoTouchBar = {
+    togglePlay,
+    selectTrack: (id) => selectTouchBarTrack(id, true),
+    stepTrack: (delta) => {
+      const visible = getVisibleKit();
+      if (!visible.length) return;
+      const idx = Math.max(0, visible.findIndex((t) => t.id === tbSelectedTrackId));
+      const next = visible[(idx + delta + visible.length) % visible.length];
+      if (next) selectTouchBarTrack(next.id, true);
+    },
+    setStep: (col, val) => {
+      const visible = getVisibleKit();
+      if (!visible.some((t) => t.id === tbSelectedTrackId)) {
+        tbSelectedTrackId = visible[0] ? visible[0].id : null;
+      }
+      if (!tbSelectedTrackId || col < 0 || col >= 16) return;
+      const stepIdx = state.page * 16 + col;
+      const grid = ensureGridTracks(state.bank[state.activeBank].grid);
+      grid[tbSelectedTrackId][stepIdx] = val;
+      const cell = document.querySelector(`.step-cell[data-tid="${tbSelectedTrackId}"][data-col="${col}"]`);
+      if (cell) {
+        cell.classList.remove('v1', 'v2', 'v3');
+        if (val > 0) cell.classList.add('v' + val);
+      }
+      saveState();
+      pushTouchBarState();
+    },
+    requestSync: pushTouchBarState,
+  };
+
   // Init
   renderBank();
   renderSequencer();
   syncLenPageUI();
   initSynthUI();
+  pushTouchBarState();
 })();

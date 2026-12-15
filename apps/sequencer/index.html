@@ -155,6 +155,18 @@
       </div>
     </section>
 
+    <!-- Sample Library Organizer (select active kit & delete collected samples) -->
+    <section class="synth-rack lib-rack" id="sampleLibSection">
+      <button class="synth-head" id="sampleLibToggle" aria-expanded="false">
+        <span class="synth-caret">&#9656;</span>
+        <span class="strip-label">SAMPLE LIBRARY</span>
+        <span class="synth-sub" id="sampleLibSummary">all collected samples &middot; select kit &amp; manage</span>
+      </button>
+      <div class="synth-body lib-body" id="sampleLibBody" hidden>
+        <div id="sampleLibMount"></div>
+      </div>
+    </section>
+
     <!-- Step Header Ruler -->
     <div class="grid-header">
       <div class="track-meta-head">
@@ -186,6 +198,7 @@
   <script src="synth-loops.js"></script>
   <script src="synth-seq.js"></script>
   <script src="arrangement.js"></script>
+  <script src="sample-manager.js"></script>
   <script src="midi.js"></script>
 </body>
 </html>

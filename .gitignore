@@ -9,3 +9,4 @@ engines/surge-wasm/.toolchain
 daw/**/Backup/
 daw/**/*.asd
 samples/.raw-archive/
+native/touchbar-app/build/

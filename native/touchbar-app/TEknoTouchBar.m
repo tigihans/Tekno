@@ -1,0 +1,532 @@
+#import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
+
+@interface TrackInfo : NSObject
+@property (nonatomic, copy) NSString *trackId;
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) NSString *group;
+@end
+
+@implementation TrackInfo
+@end
+
+static NSColor *GroupColor(NSString *group) {
+    if ([group isEqualToString:@"kick"]) {
+        return [NSColor colorWithCalibratedRed:1.0 green:0.37 blue:0.23 alpha:1.0];
+    }
+    if ([group isEqualToString:@"perc"]) {
+        return [NSColor colorWithCalibratedRed:0.96 green:0.72 blue:0.25 alpha:1.0];
+    }
+    if ([group isEqualToString:@"hat"]) {
+        return [NSColor colorWithCalibratedRed:0.31 green:0.66 blue:1.0 alpha:1.0];
+    }
+    return [NSColor colorWithCalibratedRed:0.24 green:0.88 blue:0.61 alpha:1.0];
+}
+
+@interface StepStripTouchView : NSView
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *steps;
+@property (nonatomic, assign) NSInteger playheadCol;
+@property (nonatomic, copy) NSString *group;
+@property (nonatomic, copy) void (^onSetStep)(NSInteger col, NSInteger val);
+@end
+
+@implementation StepStripTouchView {
+    NSTouch *_activeTouch;
+    NSInteger _paintVal;
+    NSInteger _lastCol;
+}
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        self.allowedTouchTypes = NSTouchTypeMaskDirect;
+        self.wantsRestingTouches = NO;
+        _steps = [NSMutableArray arrayWithCapacity:16];
+        for (int i = 0; i < 16; i++) [_steps addObject:@0];
+        _playheadCol = -1;
+        _group = @"kick";
+        _paintVal = 2;
+        _lastCol = -1;
+    }
+    return self;
+}
+
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(430, 30);
+}
+
+- (void)updateSteps:(NSArray<NSNumber *> *)newSteps {
+    [_steps removeAllObjects];
+    for (int i = 0; i < 16; i++) {
+        if (i < (int)newSteps.count) [_steps addObject:newSteps[i]];
+        else [_steps addObject:@0];
+    }
+    self.needsDisplay = YES;
+}
+
+- (void)setPlayheadCol:(NSInteger)playheadCol {
+    if (_playheadCol != playheadCol) {
+        _playheadCol = playheadCol;
+        self.needsDisplay = YES;
+    }
+}
+
+- (void)setGroup:(NSString *)group {
+    _group = [group copy];
+    self.needsDisplay = YES;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    [super drawRect:dirtyRect];
+    NSRect b = self.bounds;
+    if (b.size.width <= 16) return;
+
+    const NSInteger cols = 16;
+    const CGFloat gap = 3.0;
+    const CGFloat cellW = (b.size.width - gap * (cols - 1)) / (CGFloat)cols;
+    NSColor *accent = GroupColor(self.group);
+
+    for (NSInteger col = 0; col < cols; col++) {
+        CGFloat x = col * (cellW + gap);
+        NSRect rect = NSMakeRect(x, 2, cellW, b.size.height - 4);
+        BOOL isBeatGroup = ((col / 4) % 2) == 1;
+
+        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:3 yRadius:3];
+        [[NSColor colorWithWhite:1.0 alpha:(isBeatGroup ? 0.16 : 0.08)] setFill];
+        [bg fill];
+
+        NSInteger val = col < (NSInteger)self.steps.count ? self.steps[col].integerValue : 0;
+        if (val > 0) {
+            CGFloat frac = (val == 1) ? 0.45 : ((val == 2) ? 0.78 : 1.0);
+            CGFloat fillH = MAX(4.0, (rect.size.height - 2.0) * frac);
+            NSRect fillRect = NSMakeRect(rect.origin.x + 1, rect.origin.y + 1, MAX(2.0, rect.size.width - 2.0), fillH);
+            NSBezierPath *fillPath = [NSBezierPath bezierPathWithRoundedRect:fillRect xRadius:2 yRadius:2];
+            [[accent colorWithAlphaComponent:(val == 1 ? 0.6 : 0.95)] setFill];
+            [fillPath fill];
+
+            if (val == 3) {
+                [[NSColor colorWithWhite:1.0 alpha:0.9] setFill];
+                NSRectFill(NSMakeRect(fillRect.origin.x, NSMaxY(fillRect) - 2, fillRect.size.width, 2));
+            }
+        }
+
+        if (col == self.playheadCol) {
+            [[NSColor whiteColor] setStroke];
+            bg.lineWidth = 1.6;
+            [bg stroke];
+        } else if (col % 4 == 0) {
+            [[NSColor colorWithWhite:1.0 alpha:0.25] setStroke];
+            bg.lineWidth = 0.8;
+            [bg stroke];
+        }
+    }
+}
+
+- (NSInteger)colForTouch:(NSTouch *)touch {
+    NSPoint loc = [touch locationInView:self];
+    CGFloat ratio = MAX(0.0, MIN(0.9999, loc.x / MAX(1.0, self.bounds.size.width)));
+    return (NSInteger)(ratio * 16.0);
+}
+
+- (void)touchesBeganWithEvent:(NSEvent *)event {
+    if (_activeTouch != nil) return;
+    NSTouch *touch = [event touchesMatchingPhase:NSTouchPhaseBegan inView:self].anyObject;
+    if (!touch) return;
+    _activeTouch = touch;
+    NSInteger col = [self colForTouch:touch];
+    NSInteger cur = col < (NSInteger)self.steps.count ? self.steps[col].integerValue : 0;
+    _paintVal = cur > 0 ? 0 : 2;
+    _lastCol = col;
+    self.steps[col] = @(_paintVal);
+    self.needsDisplay = YES;
+    if (self.onSetStep) self.onSetStep(col, _paintVal);
+}
+
+- (void)touchesMovedWithEvent:(NSEvent *)event {
+    if (!_activeTouch) return;
+    NSSet<NSTouch *> *touches = [event touchesMatchingPhase:NSTouchPhaseMoved inView:self];
+    NSTouch *match = nil;
+    for (NSTouch *t in touches) {
+        if ([t.identity isEqual:_activeTouch.identity]) {
+            match = t;
+            break;
+        }
+    }
+    if (!match) return;
+    NSInteger col = [self colForTouch:match];
+    if (col != _lastCol) {
+        _lastCol = col;
+        self.steps[col] = @(_paintVal);
+        self.needsDisplay = YES;
+        if (self.onSetStep) self.onSetStep(col, _paintVal);
+    }
+}
+
+- (void)touchesEndedWithEvent:(NSEvent *)event {
+    if (!_activeTouch) return;
+    NSSet<NSTouch *> *touches = [event touchesMatchingPhase:NSTouchPhaseEnded inView:self];
+    for (NSTouch *t in touches) {
+        if ([t.identity isEqual:_activeTouch.identity]) {
+            _activeTouch = nil;
+            _lastCol = -1;
+            break;
+        }
+    }
+}
+
+- (void)touchesCancelledWithEvent:(NSEvent *)event {
+    _activeTouch = nil;
+    _lastCol = -1;
+}
+
+@end
+
+@interface SequencerWebView : WKWebView
+@property (nonatomic, copy) NSTouchBar * (^touchBarProvider)(void);
+@end
+
+@implementation SequencerWebView
+- (NSTouchBar *)makeTouchBar {
+    return self.touchBarProvider ? self.touchBarProvider() : nil;
+}
+@end
+
+@interface MainWindow : NSWindow
+@property (nonatomic, copy) NSTouchBar * (^touchBarProvider)(void);
+@end
+
+@implementation MainWindow
+- (NSTouchBar *)makeTouchBar {
+    return self.touchBarProvider ? self.touchBarProvider() : nil;
+}
+@end
+
+static NSString *const kTBPlay = @"com.tekno.tb.play";
+static NSString *const kTBPrev = @"com.tekno.tb.prev";
+static NSString *const kTBPicker = @"com.tekno.tb.picker";
+static NSString *const kTBNext = @"com.tekno.tb.next";
+static NSString *const kTBSteps = @"com.tekno.tb.steps";
+static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
+
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSTouchBarDelegate, NSScrubberDataSource, NSScrubberDelegate, NSScrubberFlowLayoutDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKDownloadDelegate>
+@property (nonatomic, strong) MainWindow *window;
+@property (nonatomic, strong) SequencerWebView *webView;
+@property (nonatomic, strong) NSTouchBar *customTouchBar;
+@property (nonatomic, strong) NSButton *playBtn;
+@property (nonatomic, strong) NSPopoverTouchBarItem *pickerItem;
+@property (nonatomic, strong) NSButton *pickerBtn;
+@property (nonatomic, strong) NSScrubber *scrubber;
+@property (nonatomic, strong) StepStripTouchView *stepStrip;
+@property (nonatomic, strong) NSMutableArray<TrackInfo *> *tracks;
+@property (nonatomic, copy) NSString *selectedTrackId;
+@property (nonatomic, assign) BOOL isPlaying;
+@end
+
+@implementation AppDelegate
+
+- (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    [NSApplication sharedApplication].automaticCustomizeTouchBarMenuItemEnabled = NO;
+    self.tracks = [NSMutableArray array];
+    self.selectedTrackId = @"";
+
+    WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    [config.userContentController addScriptMessageHandler:self name:@"teknoTouchBar"];
+    config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
+    [config.preferences setValue:@YES forKey:@"allowFileAccessFromFileURLs"];
+
+    self.window = [[MainWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1360, 880)
+                                                styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    self.window.title = @"TEkno Sequencer";
+    [self.window center];
+
+    self.webView = [[SequencerWebView alloc] initWithFrame:self.window.contentView.bounds configuration:config];
+    self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    self.webView.navigationDelegate = self;
+
+    __weak typeof(self) weakSelf = self;
+    NSTouchBar * (^provider)(void) = ^NSTouchBar * {
+        return [weakSelf makeAppTouchBar];
+    };
+    self.webView.touchBarProvider = provider;
+    self.window.touchBarProvider = provider;
+
+    self.window.contentView = self.webView;
+    [self.window makeKeyAndOrderFront:nil];
+    [self.window makeFirstResponder:self.webView];
+    [[NSApplication sharedApplication] activateIgnoringOtherApps:YES];
+
+    NSArray<NSString *> *args = [NSProcessInfo processInfo].arguments;
+    NSUInteger urlFlagIdx = [args indexOfObject:@"--url"];
+    if (urlFlagIdx != NSNotFound && urlFlagIdx + 1 < args.count) {
+        NSURL *url = [NSURL URLWithString:args[urlFlagIdx + 1]];
+        if (url) {
+            [self.webView loadRequest:[NSURLRequest requestWithURL:url]];
+            return;
+        }
+    }
+
+    NSString *htmlPath = @"/Users/johannesweisstanner/Documents/tekno/apps/sequencer/index.html";
+    NSURL *fileUrl = [NSURL fileURLWithPath:htmlPath];
+    NSURL *readRoot = [NSURL fileURLWithPath:@"/Users/johannesweisstanner/Documents/tekno"];
+    [self.webView loadFileURL:fileUrl allowingReadAccessToURL:readRoot];
+}
+
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    return YES;
+}
+
+- (NSTouchBar *)makeAppTouchBar {
+    if (self.customTouchBar) return self.customTouchBar;
+    NSTouchBar *bar = [[NSTouchBar alloc] init];
+    bar.delegate = self;
+    bar.defaultItemIdentifiers = @[kTBPlay, kTBPrev, kTBPicker, kTBNext, kTBSteps];
+    self.customTouchBar = bar;
+    return bar;
+}
+
+- (nullable NSTouchBarItem *)touchBar:(NSTouchBar *)touchBar makeItemForIdentifier:(NSTouchBarItemIdentifier)identifier {
+    if ([identifier isEqualToString:kTBPlay]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSButton *btn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(onPlayTapped)];
+        btn.bezelColor = [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
+        [btn.widthAnchor constraintEqualToConstant:42].active = YES;
+        self.playBtn = btn;
+        item.view = btn;
+        return item;
+    }
+    if ([identifier isEqualToString:kTBPrev]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSButton *btn = [NSButton buttonWithTitle:@"◀" target:self action:@selector(onPrevTapped)];
+        [btn.widthAnchor constraintEqualToConstant:32].active = YES;
+        item.view = btn;
+        return item;
+    }
+    if ([identifier isEqualToString:kTBPicker]) {
+        NSPopoverTouchBarItem *pop = [[NSPopoverTouchBarItem alloc] initWithIdentifier:identifier];
+        pop.showsCloseButton = YES;
+        NSButton *btn = [NSButton buttonWithTitle:@"Sound" target:pop action:@selector(showPopover:)];
+        [btn.widthAnchor constraintEqualToConstant:126].active = YES;
+        self.pickerBtn = btn;
+        pop.collapsedRepresentation = btn;
+
+        NSTouchBar *popBar = [[NSTouchBar alloc] init];
+        popBar.delegate = self;
+        popBar.defaultItemIdentifiers = @[kTBScrubber];
+        pop.popoverTouchBar = popBar;
+        self.pickerItem = pop;
+        return pop;
+    }
+    if ([identifier isEqualToString:kTBScrubber]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSScrubber *scrub = [[NSScrubber alloc] init];
+        scrub.scrubberLayout = [[NSScrubberFlowLayout alloc] init];
+        scrub.mode = NSScrubberModeFree;
+        scrub.selectionOverlayStyle = [NSScrubberSelectionStyle outlineOverlayStyle];
+        scrub.showsAdditionalContentIndicators = YES;
+        scrub.dataSource = self;
+        scrub.delegate = self;
+        [scrub registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"TrackCell"];
+        self.scrubber = scrub;
+        item.view = scrub;
+        return item;
+    }
+    if ([identifier isEqualToString:kTBNext]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSButton *btn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(onNextTapped)];
+        [btn.widthAnchor constraintEqualToConstant:32].active = YES;
+        item.view = btn;
+        return item;
+    }
+    if ([identifier isEqualToString:kTBSteps]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        StepStripTouchView *strip = [[StepStripTouchView alloc] initWithFrame:NSMakeRect(0, 0, 430, 30)];
+        [strip setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [strip setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        __weak typeof(self) weakSelf = self;
+        strip.onSetStep = ^(NSInteger col, NSInteger val) {
+            [weakSelf evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setStep(%ld, %ld);", (long)col, (long)val]];
+        };
+        self.stepStrip = strip;
+        item.view = strip;
+        return item;
+    }
+    return nil;
+}
+
+- (void)evalJS:(NSString *)js {
+    [self.webView evaluateJavaScript:js completionHandler:nil];
+}
+
+- (void)onPlayTapped {
+    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.togglePlay();"];
+}
+
+- (void)onPrevTapped {
+    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.stepTrack(-1);"];
+}
+
+- (void)onNextTapped {
+    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.stepTrack(1);"];
+}
+
+#pragma mark - NSScrubber
+
+- (NSInteger)numberOfItemsForScrubber:(NSScrubber *)scrubber {
+    return (NSInteger)self.tracks.count;
+}
+
+- (__kindof NSScrubberItemView *)scrubber:(NSScrubber *)scrubber viewForItemAtIndex:(NSInteger)index {
+    NSScrubberTextItemView *view = [scrubber makeItemWithIdentifier:@"TrackCell" owner:nil];
+    TrackInfo *t = self.tracks[index];
+    view.title = t.label;
+    view.textField.textColor = GroupColor(t.group);
+    return view;
+}
+
+- (NSSize)scrubber:(NSScrubber *)scrubber layout:(NSScrubberFlowLayout *)layout sizeForItemAtIndex:(NSInteger)itemIndex {
+    NSString *title = self.tracks[itemIndex].label;
+    CGFloat w = MAX(72.0, MIN(170.0, title.length * 7.5 + 20.0));
+    return NSMakeSize(w, 30.0);
+}
+
+- (void)scrubber:(NSScrubber *)scrubber didSelectItemAtIndex:(NSInteger)selectedIndex {
+    if (selectedIndex < 0 || selectedIndex >= (NSInteger)self.tracks.count) return;
+    NSString *tid = self.tracks[selectedIndex].trackId;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[tid] options:0 error:nil];
+    if (jsonData) {
+        NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+        [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.selectTrack(%@[0]);", json]];
+    }
+    [self.pickerItem dismissPopover:nil];
+}
+
+#pragma mark - WKScriptMessageHandler
+
+- (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (![message.body isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *body = (NSDictionary *)message.body;
+    NSString *type = body[@"type"];
+    if (![type isKindOfClass:[NSString class]]) return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([type isEqualToString:@"playhead"]) {
+            NSNumber *col = body[@"col"];
+            if ([col isKindOfClass:[NSNumber class]]) {
+                self.stepStrip.playheadCol = col.integerValue;
+            }
+            return;
+        }
+        if ([type isEqualToString:@"syncState"]) {
+            self.isPlaying = [body[@"playing"] boolValue];
+            self.selectedTrackId = [body[@"selectedTrackId"] isKindOfClass:[NSString class]] ? body[@"selectedTrackId"] : @"";
+
+            NSArray *rawTracks = body[@"tracks"];
+            if ([rawTracks isKindOfClass:[NSArray class]]) {
+                [self.tracks removeAllObjects];
+                for (id entry in rawTracks) {
+                    if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                    NSString *tid = entry[@"id"];
+                    NSString *lbl = entry[@"label"];
+                    NSString *grp = entry[@"group"];
+                    if (tid && lbl && grp) {
+                        TrackInfo *ti = [[TrackInfo alloc] init];
+                        ti.trackId = tid;
+                        ti.label = lbl;
+                        ti.group = grp;
+                        [self.tracks addObject:ti];
+                    }
+                }
+            }
+
+            NSArray *rawSteps = body[@"steps"];
+            if ([rawSteps isKindOfClass:[NSArray class]]) {
+                [self.stepStrip updateSteps:rawSteps];
+            }
+
+            TrackInfo *selected = nil;
+            NSInteger selIdx = -1;
+            for (NSInteger i = 0; i < (NSInteger)self.tracks.count; i++) {
+                if ([self.tracks[i].trackId isEqualToString:self.selectedTrackId]) {
+                    selected = self.tracks[i];
+                    selIdx = i;
+                    break;
+                }
+            }
+
+            if (selected) {
+                self.stepStrip.group = selected.group;
+                self.pickerBtn.title = selected.label;
+                self.pickerBtn.bezelColor = [GroupColor(selected.group) colorWithAlphaComponent:0.38];
+            } else {
+                self.pickerBtn.title = @"No Sound";
+            }
+
+            if (self.playBtn) {
+                self.playBtn.title = self.isPlaying ? @"■" : @"▶";
+                self.playBtn.bezelColor = self.isPlaying
+                    ? [NSColor colorWithCalibratedRed:0.16 green:0.64 blue:0.43 alpha:1.0]
+                    : [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
+            }
+
+            [self.scrubber reloadData];
+            if (selIdx >= 0) self.scrubber.selectedIndex = selIdx;
+        }
+    });
+}
+
+#pragma mark - WKNavigationDelegate & WKDownloadDelegate
+
+- (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.requestSync();"];
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction preferences:(WKWebpagePreferences *)preferences decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
+    if (navigationAction.shouldPerformDownload) {
+        decisionHandler(WKNavigationActionPolicyDownload, preferences);
+    } else {
+        decisionHandler(WKNavigationActionPolicyAllow, preferences);
+    }
+}
+
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
+    if (navigationResponse.canShowMIMEType) {
+        decisionHandler(WKNavigationResponsePolicyAllow);
+    } else {
+        decisionHandler(WKNavigationResponsePolicyDownload);
+    }
+}
+
+- (void)webView:(WKWebView *)webView navigationAction:(WKNavigationAction *)navigationAction didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)webView:(WKWebView *)webView navigationResponse:(WKNavigationResponse *)navigationResponse didBecomeDownload:(WKDownload *)download {
+    download.delegate = self;
+}
+
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response suggestedFilename:(NSString *)suggestedFilename completionHandler:(void (^)(NSURL * _Nullable))completionHandler {
+    NSURL *downloadsDir = [[NSFileManager defaultManager] URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *dest = [downloadsDir URLByAppendingPathComponent:suggestedFilename];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:dest.path]) {
+        NSString *base = dest.URLByDeletingPathExtension.lastPathComponent;
+        NSString *ext = dest.pathExtension;
+        NSInteger stamp = (NSInteger)[[NSDate date] timeIntervalSince1970];
+        dest = [downloadsDir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@_%ld.%@", base, (long)stamp, ext]];
+    }
+    completionHandler(dest);
+}
+
+@end
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        NSApplication *app = [NSApplication sharedApplication];
+        AppDelegate *delegate = [[AppDelegate alloc] init];
+        app.delegate = delegate;
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app run];
+    }
+    return 0;
+}
