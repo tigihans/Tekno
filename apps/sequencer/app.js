@@ -341,8 +341,10 @@
   let schedTimer = null;
   const stepListeners = new Set();
   const stopListeners = new Set();
+  const beforePlayListeners = new Set();
   const playheadListeners = new Set();
   const synthOctaveListeners = new Set();
+  const bpmListeners = new Set();
 
   function stepDuration(stepIdx) {
     const base = 60 / state.bpm / 4; // 16th note
@@ -350,17 +352,24 @@
     return stepIdx % 2 === 0 ? base * (1 + swingAmt) : base * (1 - swingAmt);
   }
 
-  function scheduleStep(stepIdx, time) {
-    const pat = state.bank[state.activeBank].grid;
+  function triggerDrumPatternStep(patIdx, stepIdx, time, ctx = audioCtx, nodes = null) {
+    const bankPat = state.bank[patIdx];
+    if (!bankPat) return;
+    const pat = bankPat.grid;
     KIT.forEach((kitItem) => {
-      const v = pat[kitItem.id][stepIdx] || 0;
+      const v = (pat[kitItem.id] && pat[kitItem.id][stepIdx]) || 0;
       if (v > 0 && isTrackAudible(kitItem.id)) {
-        triggerTrack(kitItem, time, v);
-        // Schedule visual pad flash synced to audio
-        const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
-        setTimeout(() => flashPad(kitItem.id), delayMs);
+        triggerTrack(kitItem, time, v, ctx, nodes);
+        if (!nodes && ctx === audioCtx) {
+          const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
+          setTimeout(() => flashPad(kitItem.id), delayMs);
+        }
       }
     });
+  }
+
+  function scheduleStep(stepIdx, time) {
+    triggerDrumPatternStep(state.activeBank, stepIdx, time);
 
     const dur = stepDuration(stepIdx);
     stepListeners.forEach((fn) => fn(stepIdx, time, dur));
@@ -377,16 +386,22 @@
     }
   }
 
+  function stopPlay() {
+    if (!isPlaying) return;
+    clearInterval(schedTimer);
+    isPlaying = false;
+    stopAllSynthVoices();
+    stopListeners.forEach((fn) => fn());
+    clearPlayhead();
+    updatePlayBtn();
+  }
+
   async function togglePlay() {
     await ensureAudio();
     if (isPlaying) {
-      clearInterval(schedTimer);
-      isPlaying = false;
-      stopAllSynthVoices();
-      stopListeners.forEach((fn) => fn());
-      clearPlayhead();
-      updatePlayBtn();
+      stopPlay();
     } else {
+      beforePlayListeners.forEach((fn) => fn());
       isPlaying = true;
       currentStep = 0;
       nextNoteTime = audioCtx.currentTime + 0.04;
@@ -634,6 +649,7 @@
     state.bpm = v;
     applyMasterFx();
     saveState();
+    bpmListeners.forEach((fn) => fn(state.bpm));
   });
 
   // Tap Tempo
@@ -652,6 +668,7 @@
         bpmInput.value = bpm;
         applyMasterFx();
         saveState();
+        bpmListeners.forEach((fn) => fn(state.bpm));
       }
     }
   });
@@ -806,6 +823,100 @@
     return new Blob([ab], { type: 'audio/wav' });
   }
 
+  function buildOfflineMasterBus(off) {
+    const oFilter = off.createBiquadFilter();
+    oFilter.type = 'lowpass';
+    oFilter.frequency.value = filterSliderToHz(state.fx.filter);
+    oFilter.Q.value = 0.7 + (state.fx.res / 100) * 11;
+
+    const oDrive = off.createWaveShaper();
+    oDrive.curve = makeDriveCurve(state.fx.drive);
+    oDrive.oversample = '2x';
+
+    const oComp = off.createDynamicsCompressor();
+    oComp.threshold.value = -8;
+    oComp.ratio.value = 6;
+
+    const oMaster = off.createGain();
+    oMaster.gain.value = state.fx.master / 100;
+
+    const oDelay = off.createDelay(2.0);
+    oDelay.delayTime.value = Math.min(1.8, (60 / state.bpm) * 0.75);
+    const oDF = off.createBiquadFilter();
+    oDF.type = 'bandpass';
+    oDF.frequency.value = 1600;
+    const oDFb = off.createGain();
+    oDFb.gain.value = 0.44;
+    const oDWet = off.createGain();
+    oDWet.gain.value = (state.fx.delay / 100) * 0.75;
+    oDelay.connect(oDF);
+    oDF.connect(oDFb);
+    oDFb.connect(oDelay);
+    oDF.connect(oDWet);
+
+    const oRev = off.createConvolver();
+    oRev.buffer = makeImpulseResponse(off, 2.2, 2.7);
+    const oRWet = off.createGain();
+    oRWet.gain.value = (state.fx.reverb / 100) * 0.8;
+    oRev.connect(oRWet);
+
+    oDrive.connect(oFilter);
+    oDWet.connect(oFilter);
+    oRWet.connect(oFilter);
+    oFilter.connect(oComp);
+    oComp.connect(oMaster);
+    oMaster.connect(off.destination);
+
+    return { drive: oDrive, delay: oDelay, reverb: oRev };
+  }
+
+  // Live master stereo recorder
+  let recNode = null;
+  let recSilent = null;
+  let recChunksL = [];
+  let recChunksR = [];
+
+  async function startLiveRecording() {
+    await ensureAudio();
+    if (recNode) return;
+    recChunksL = [];
+    recChunksR = [];
+    recNode = audioCtx.createScriptProcessor(4096, 2, 2);
+    recSilent = audioCtx.createGain();
+    recSilent.gain.value = 0;
+    recNode.onaudioprocess = (e) => {
+      recChunksL.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      recChunksR.push(new Float32Array(e.inputBuffer.getChannelData(1)));
+    };
+    masterGain.connect(recNode);
+    recNode.connect(recSilent);
+    recSilent.connect(audioCtx.destination);
+  }
+
+  function stopLiveRecording() {
+    if (!recNode) return null;
+    try { masterGain.disconnect(recNode); } catch (_) {}
+    try { recNode.disconnect(); } catch (_) {}
+    try { recSilent.disconnect(); } catch (_) {}
+    recNode = null;
+    recSilent = null;
+
+    const totalLen = recChunksL.reduce((acc, c) => acc + c.length, 0);
+    if (!totalLen || !audioCtx) return null;
+    const buf = audioCtx.createBuffer(2, totalLen, audioCtx.sampleRate);
+    const outL = buf.getChannelData(0);
+    const outR = buf.getChannelData(1);
+    let off = 0;
+    for (let i = 0; i < recChunksL.length; i++) {
+      outL.set(recChunksL[i], off);
+      outR.set(recChunksR[i], off);
+      off += recChunksL[i].length;
+    }
+    recChunksL = [];
+    recChunksR = [];
+    return { blob: audioBufferToWavBlob(buf), durationSec: totalLen / audioCtx.sampleRate };
+  }
+
   document.getElementById('exportWavBtn').addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     btn.disabled = true;
@@ -818,51 +929,7 @@
       for (let s = 0; s < totalSteps; s++) totalDur += stepDuration(s);
 
       const off = new OfflineAudioContext(2, Math.ceil(totalDur * sr), sr);
-
-      const oFilter = off.createBiquadFilter();
-      oFilter.type = 'lowpass';
-      oFilter.frequency.value = filterSliderToHz(state.fx.filter);
-      oFilter.Q.value = 0.7 + (state.fx.res / 100) * 11;
-
-      const oDrive = off.createWaveShaper();
-      oDrive.curve = makeDriveCurve(state.fx.drive);
-      oDrive.oversample = '2x';
-
-      const oComp = off.createDynamicsCompressor();
-      oComp.threshold.value = -8;
-      oComp.ratio.value = 6;
-
-      const oMaster = off.createGain();
-      oMaster.gain.value = state.fx.master / 100;
-
-      const oDelay = off.createDelay(2.0);
-      oDelay.delayTime.value = Math.min(1.8, (60 / state.bpm) * 0.75);
-      const oDF = off.createBiquadFilter();
-      oDF.type = 'bandpass';
-      oDF.frequency.value = 1600;
-      const oDFb = off.createGain();
-      oDFb.gain.value = 0.44;
-      const oDWet = off.createGain();
-      oDWet.gain.value = (state.fx.delay / 100) * 0.75;
-      oDelay.connect(oDF);
-      oDF.connect(oDFb);
-      oDFb.connect(oDelay);
-      oDF.connect(oDWet);
-
-      const oRev = off.createConvolver();
-      oRev.buffer = makeImpulseResponse(off, 2.2, 2.7);
-      const oRWet = off.createGain();
-      oRWet.gain.value = (state.fx.reverb / 100) * 0.8;
-      oRev.connect(oRWet);
-
-      oDrive.connect(oFilter);
-      oDWet.connect(oFilter);
-      oRWet.connect(oFilter);
-      oFilter.connect(oComp);
-      oComp.connect(oMaster);
-      oMaster.connect(off.destination);
-
-      const nodes = { drive: oDrive, delay: oDelay, reverb: oRev };
+      const nodes = buildOfflineMasterBus(off);
       const pat = state.bank[state.activeBank].grid;
 
       let t = 0;
@@ -963,7 +1030,11 @@
     if (e.target.tagName === 'INPUT') return;
     if (e.code === 'Space') {
       e.preventDefault();
-      togglePlay();
+      if (window.__arrangement && window.__arrangement.isPlaying()) {
+        window.__arrangement.stop();
+      } else {
+        togglePlay();
+      }
     } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx < state.bank.length) {
@@ -1398,9 +1469,19 @@
     delay: () => delayNode,
     reverb: () => reverbConvolver,
     getBpm: () => state.bpm,
+    onBpmChange: (fn) => bpmListeners.add(fn),
+    getStepsLen: () => state.stepsLen,
+    getBank: () => state.bank,
     stepDuration,
     setStatus,
     audioBufferToWavBlob,
+    isPlaying: () => isPlaying,
+    stopPlay,
+    onBeforePlay: (fn) => beforePlayListeners.add(fn),
+    triggerDrumPatternStep,
+    buildOfflineMasterBus,
+    startLiveRecording,
+    stopLiveRecording,
     onStep: (fn) => stepListeners.add(fn),
     onStop: (fn) => stopListeners.add(fn),
     onPlayhead: (fn) => playheadListeners.add(fn),

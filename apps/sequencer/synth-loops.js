@@ -13,6 +13,11 @@
   const activeSrcMap = new Map(); // id -> AudioBufferSourceNode
   const previewSrcMap = new Map();// id -> AudioBufferSourceNode
   const playheadEls = new Map();  // id -> HTMLElement
+  const changeListeners = new Set();
+
+  function notifyChange() {
+    changeListeners.forEach((fn) => fn(loops));
+  }
 
   function openDb() {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -306,6 +311,7 @@
         if (idx >= 0) loops.splice(idx, 1);
         dbDelete(loop.id);
         renderLoops();
+        notifyChange();
       });
 
       const waveWrap = document.createElement('div');
@@ -404,6 +410,7 @@
     loops.push(loop);
     dbPut(serializeLoop(loop));
     renderLoops();
+    notifyChange();
     if (tekno.setStatus) {
       tekno.setStatus(`Recorded frozen synth loop "${loop.name}" (${steps} steps @ ${bpm} BPM)`);
     }
@@ -471,12 +478,73 @@
       });
     });
     renderLoops();
+    notifyChange();
   });
+
+  function triggerLoopAt(loop, time, bpm) {
+    const ctx = tekno.ctx();
+    if (!ctx) return;
+    stopLoopSource(loop.id, time);
+    const bus = ensureLoopBus(loop, ctx);
+    const src = ctx.createBufferSource();
+    src.buffer = getLoopBuffer(loop, ctx);
+    src.playbackRate.value = (bpm || tekno.getBpm()) / loop.bpm;
+    src.connect(bus.gain);
+    src.onended = () => {
+      if (activeSrcMap.get(loop.id) === src) activeSrcMap.delete(loop.id);
+    };
+    activeSrcMap.set(loop.id, src);
+    src.start(time);
+  }
+
+  function stopLoop(id, time) {
+    stopLoopSource(id, time);
+  }
+
+  function stopAll() {
+    loops.forEach((loop) => stopLoopSource(loop.id));
+  }
+
+  function scheduleLoopClipOffline(loop, offCtx, nodes, startTime, targetBpm, maxDurSec = null) {
+    const buf = offCtx.createBuffer(2, loop.left.length, loop.sampleRate);
+    buf.getChannelData(0).set(loop.left);
+    buf.getChannelData(1).set(loop.right);
+
+    const gain = offCtx.createGain();
+    gain.gain.value = loop.vol;
+    gain.connect(nodes.drive);
+    if (loop.delayOn) {
+      const dg = offCtx.createGain();
+      dg.gain.value = 0.34;
+      gain.connect(dg);
+      dg.connect(nodes.delay);
+    }
+    if (loop.revOn) {
+      const rg = offCtx.createGain();
+      rg.gain.value = 0.28;
+      gain.connect(rg);
+      rg.connect(nodes.reverb);
+    }
+
+    const src = offCtx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = targetBpm / loop.bpm;
+    src.connect(gain);
+    src.start(startTime);
+    if (Number.isFinite(maxDurSec) && maxDurSec > 0) {
+      src.stop(startTime + maxDurSec);
+    }
+  }
 
   window.__synthLoops = {
     addLoop,
     nextName,
     renderOffline,
     getLoops: () => loops,
+    onChange: (fn) => changeListeners.add(fn),
+    triggerLoopAt,
+    stopLoop,
+    stopAll,
+    scheduleLoopClipOffline,
   };
 })();

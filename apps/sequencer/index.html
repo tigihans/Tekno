@@ -142,6 +142,19 @@
       </div>
     </section>
 
+    <!-- Arrangement View (Ableton-style full-track timeline & recorder) -->
+    <section class="synth-rack arr-rack open" id="arrSection">
+      <button class="synth-head" id="arrToggle" aria-expanded="true">
+        <span class="synth-caret">&#9656;</span>
+        <span class="strip-label">ARRANGEMENT VIEW</span>
+        <span class="synth-sub" id="arrSummary">32 bars &middot; full-track timeline &amp; WAV recorder</span>
+        <span class="seq-badge arr-badge" id="arrStatusBadge" hidden>PLAYING</span>
+      </button>
+      <div class="synth-body arr-body" id="arrBody">
+        <div id="arrMount"></div>
+      </div>
+    </section>
+
     <!-- Step Header Ruler -->
     <div class="grid-header">
       <div class="track-meta-head">
@@ -172,6 +185,7 @@
   <script src="surge.js"></script>
   <script src="synth-loops.js"></script>
   <script src="synth-seq.js"></script>
+  <script src="arrangement.js"></script>
   <script src="midi.js"></script>
 </body>
 </html>
