@@ -22,5 +22,7 @@ fi
 
 rm -rf "$DESKTOP_APP"
 cp -R "$BUILD_APP" "$DESKTOP_APP"
+xattr -cr "$DESKTOP_APP"
+codesign --force --deep --sign - "$DESKTOP_APP"
 
-echo "Built and installed Touch Bar app -> $DESKTOP_APP"
+echo "Built, signed, and installed Touch Bar app -> $DESKTOP_APP"

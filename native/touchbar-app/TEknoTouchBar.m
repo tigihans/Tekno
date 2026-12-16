@@ -23,11 +23,20 @@ static NSColor *GroupColor(NSString *group) {
     return [NSColor colorWithCalibratedRed:0.24 green:0.88 blue:0.61 alpha:1.0];
 }
 
+static void AttachTouchBarRecursively(NSView *view, NSTouchBar *bar) {
+    if (!view) return;
+    view.touchBar = bar;
+    for (NSView *sub in view.subviews) {
+        AttachTouchBarRecursively(sub, bar);
+    }
+}
+
 @interface StepStripTouchView : NSView
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *steps;
 @property (nonatomic, assign) NSInteger playheadCol;
 @property (nonatomic, copy) NSString *group;
 @property (nonatomic, copy) void (^onSetStep)(NSInteger col, NSInteger val);
+- (void)updateSteps:(NSArray<NSNumber *> *)newSteps;
 @end
 
 @implementation StepStripTouchView {
@@ -52,7 +61,7 @@ static NSColor *GroupColor(NSString *group) {
 }
 
 - (NSSize)intrinsicContentSize {
-    return NSMakeSize(430, 30);
+    return NSMakeSize(420, 30);
 }
 
 - (void)updateSteps:(NSArray<NSNumber *> *)newSteps {
@@ -208,7 +217,7 @@ static NSString *const kTBNext = @"com.tekno.tb.next";
 static NSString *const kTBSteps = @"com.tekno.tb.steps";
 static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 
-@interface AppDelegate : NSObject <NSApplicationDelegate, NSTouchBarDelegate, NSScrubberDataSource, NSScrubberDelegate, NSScrubberFlowLayoutDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKDownloadDelegate>
+@interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTouchBarDelegate, NSScrubberDataSource, NSScrubberDelegate, NSScrubberFlowLayoutDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKDownloadDelegate>
 @property (nonatomic, strong) MainWindow *window;
 @property (nonatomic, strong) SequencerWebView *webView;
 @property (nonatomic, strong) NSTouchBar *customTouchBar;
@@ -220,14 +229,40 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 @property (nonatomic, strong) NSMutableArray<TrackInfo *> *tracks;
 @property (nonatomic, copy) NSString *selectedTrackId;
 @property (nonatomic, assign) BOOL isPlaying;
+@property (nonatomic, strong) NSArray<NSNumber *> *currentSteps;
+@property (nonatomic, copy) NSString *currentGroup;
 @end
 
 @implementation AppDelegate
 
+- (void)setupMainMenu {
+    NSMenu *mainMenu = [[NSMenu alloc] init];
+    NSMenuItem *appMenuItem = [[NSMenuItem alloc] init];
+    [mainMenu addItem:appMenuItem];
+
+    NSMenu *appMenu = [[NSMenu alloc] init];
+    [appMenu addItemWithTitle:@"Reload" action:@selector(onReloadApp) keyEquivalent:@"r"];
+    [appMenu addItem:[NSMenuItem separatorItem]];
+    [appMenu addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
+    [appMenu addItemWithTitle:@"Quit TEkno Sequencer" action:@selector(terminate:) keyEquivalent:@"q"];
+    appMenuItem.submenu = appMenu;
+    [NSApplication sharedApplication].mainMenu = mainMenu;
+}
+
+- (void)onReloadApp {
+    [self.webView reload];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [NSApplication sharedApplication].automaticCustomizeTouchBarMenuItemEnabled = NO;
+    [self setupMainMenu];
+
     self.tracks = [NSMutableArray array];
     self.selectedTrackId = @"";
+    self.currentGroup = @"kick";
+    NSMutableArray *zeros = [NSMutableArray arrayWithCapacity:16];
+    for (int i = 0; i < 16; i++) [zeros addObject:@0];
+    self.currentSteps = zeros;
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     [config.userContentController addScriptMessageHandler:self name:@"teknoTouchBar"];
@@ -239,6 +274,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     self.window.title = @"TEkno Sequencer";
+    self.window.delegate = self;
     [self.window center];
 
     self.webView = [[SequencerWebView alloc] initWithFrame:self.window.contentView.bounds configuration:config];
@@ -251,6 +287,10 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     };
     self.webView.touchBarProvider = provider;
     self.window.touchBarProvider = provider;
+
+    NSTouchBar *bar = [self makeAppTouchBar];
+    self.window.touchBar = bar;
+    AttachTouchBarRecursively(self.webView, bar);
 
     self.window.contentView = self.webView;
     [self.window makeKeyAndOrderFront:nil];
@@ -273,6 +313,13 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     [self.webView loadFileURL:fileUrl allowingReadAccessToURL:readRoot];
 }
 
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    NSTouchBar *bar = [self makeAppTouchBar];
+    self.window.touchBar = bar;
+    AttachTouchBarRecursively(self.webView, bar);
+    [self refreshTouchBarUI];
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     return YES;
 }
@@ -291,15 +338,16 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
         NSButton *btn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(onPlayTapped)];
         btn.bezelColor = [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
-        [btn.widthAnchor constraintEqualToConstant:42].active = YES;
+        [btn.widthAnchor constraintEqualToConstant:36].active = YES;
         self.playBtn = btn;
         item.view = btn;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
     if ([identifier isEqualToString:kTBPrev]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
         NSButton *btn = [NSButton buttonWithTitle:@"◀" target:self action:@selector(onPrevTapped)];
-        [btn.widthAnchor constraintEqualToConstant:32].active = YES;
+        [btn.widthAnchor constraintEqualToConstant:26].active = YES;
         item.view = btn;
         return item;
     }
@@ -307,7 +355,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         NSPopoverTouchBarItem *pop = [[NSPopoverTouchBarItem alloc] initWithIdentifier:identifier];
         pop.showsCloseButton = YES;
         NSButton *btn = [NSButton buttonWithTitle:@"Sound" target:pop action:@selector(showPopover:)];
-        [btn.widthAnchor constraintEqualToConstant:126].active = YES;
+        [btn.widthAnchor constraintEqualToConstant:104].active = YES;
         self.pickerBtn = btn;
         pop.collapsedRepresentation = btn;
 
@@ -316,6 +364,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         popBar.defaultItemIdentifiers = @[kTBScrubber];
         pop.popoverTouchBar = popBar;
         self.pickerItem = pop;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return pop;
     }
     if ([identifier isEqualToString:kTBScrubber]) {
@@ -330,29 +379,75 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         [scrub registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"TrackCell"];
         self.scrubber = scrub;
         item.view = scrub;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
     if ([identifier isEqualToString:kTBNext]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
         NSButton *btn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(onNextTapped)];
-        [btn.widthAnchor constraintEqualToConstant:32].active = YES;
+        [btn.widthAnchor constraintEqualToConstant:26].active = YES;
         item.view = btn;
         return item;
     }
     if ([identifier isEqualToString:kTBSteps]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
-        StepStripTouchView *strip = [[StepStripTouchView alloc] initWithFrame:NSMakeRect(0, 0, 430, 30)];
-        [strip setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [strip setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        StepStripTouchView *strip = [[StepStripTouchView alloc] initWithFrame:NSMakeRect(0, 0, 420, 30)];
+        strip.translatesAutoresizingMaskIntoConstraints = NO;
+        [strip.heightAnchor constraintEqualToConstant:30].active = YES;
+        [strip.widthAnchor constraintGreaterThanOrEqualToConstant:320].active = YES;
+        NSLayoutConstraint *prefW = [strip.widthAnchor constraintEqualToConstant:420];
+        prefW.priority = NSLayoutPriorityDefaultHigh;
+        prefW.active = YES;
         __weak typeof(self) weakSelf = self;
         strip.onSetStep = ^(NSInteger col, NSInteger val) {
             [weakSelf evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setStep(%ld, %ld);", (long)col, (long)val]];
         };
         self.stepStrip = strip;
         item.view = strip;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
     return nil;
+}
+
+- (void)refreshTouchBarUI {
+    if (self.stepStrip) {
+        [self.stepStrip updateSteps:self.currentSteps];
+        self.stepStrip.group = self.currentGroup ?: @"kick";
+    }
+
+    TrackInfo *selected = nil;
+    NSInteger selIdx = -1;
+    for (NSInteger i = 0; i < (NSInteger)self.tracks.count; i++) {
+        if ([self.tracks[i].trackId isEqualToString:self.selectedTrackId]) {
+            selected = self.tracks[i];
+            selIdx = i;
+            break;
+        }
+    }
+
+    if (selected) {
+        self.currentGroup = selected.group;
+        if (self.stepStrip) self.stepStrip.group = selected.group;
+        if (self.pickerBtn) {
+            self.pickerBtn.title = selected.label;
+            self.pickerBtn.bezelColor = [GroupColor(selected.group) colorWithAlphaComponent:0.38];
+        }
+    } else if (self.pickerBtn) {
+        self.pickerBtn.title = @"No Sound";
+    }
+
+    if (self.playBtn) {
+        self.playBtn.title = self.isPlaying ? @"■" : @"▶";
+        self.playBtn.bezelColor = self.isPlaying
+            ? [NSColor colorWithCalibratedRed:0.16 green:0.64 blue:0.43 alpha:1.0]
+            : [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
+    }
+
+    if (self.scrubber) {
+        [self.scrubber reloadData];
+        if (selIdx >= 0) self.scrubber.selectedIndex = selIdx;
+    }
 }
 
 - (void)evalJS:(NSString *)js {
@@ -442,36 +537,10 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 
             NSArray *rawSteps = body[@"steps"];
             if ([rawSteps isKindOfClass:[NSArray class]]) {
-                [self.stepStrip updateSteps:rawSteps];
+                self.currentSteps = rawSteps;
             }
 
-            TrackInfo *selected = nil;
-            NSInteger selIdx = -1;
-            for (NSInteger i = 0; i < (NSInteger)self.tracks.count; i++) {
-                if ([self.tracks[i].trackId isEqualToString:self.selectedTrackId]) {
-                    selected = self.tracks[i];
-                    selIdx = i;
-                    break;
-                }
-            }
-
-            if (selected) {
-                self.stepStrip.group = selected.group;
-                self.pickerBtn.title = selected.label;
-                self.pickerBtn.bezelColor = [GroupColor(selected.group) colorWithAlphaComponent:0.38];
-            } else {
-                self.pickerBtn.title = @"No Sound";
-            }
-
-            if (self.playBtn) {
-                self.playBtn.title = self.isPlaying ? @"■" : @"▶";
-                self.playBtn.bezelColor = self.isPlaying
-                    ? [NSColor colorWithCalibratedRed:0.16 green:0.64 blue:0.43 alpha:1.0]
-                    : [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
-            }
-
-            [self.scrubber reloadData];
-            if (selIdx >= 0) self.scrubber.selectedIndex = selIdx;
+            [self refreshTouchBarUI];
         }
     });
 }
@@ -479,6 +548,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 #pragma mark - WKNavigationDelegate & WKDownloadDelegate
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
+    AttachTouchBarRecursively(self.webView, [self makeAppTouchBar]);
     [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.requestSync();"];
 }
 

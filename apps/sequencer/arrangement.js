@@ -209,7 +209,7 @@
     bank.forEach((pat, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `arr-pat-chip pat-c${idx % 6}` + (arr.selectedDrumPat === idx ? ' active' : '');
+      btn.className = `arr-pat-chip pat-c${idx % 7}` + (arr.selectedDrumPat === idx ? ' active' : '');
       btn.textContent = pat.name;
       btn.title = `Select ${pat.name} to paint onto the DRUMS timeline`;
       btn.addEventListener('click', () => {
@@ -248,10 +248,13 @@
     const val = arr.drums[bar];
     const prev = bar > 0 ? arr.drums[bar - 1] : null;
     const next = bar < arr.bars - 1 ? arr.drums[bar + 1] : null;
-    cell.className = 'arr-cell' + (bar % 4 === 0 ? ' phrase-start' : '');
+    cell.className =
+      'arr-cell' +
+      (bar % 4 === 0 ? ' phrase-start' : '') +
+      (Math.floor(bar / 4) % 2 === 1 ? ' phrase-alt' : '');
     cell.textContent = '';
     if (val !== null) {
-      cell.classList.add('has-clip', `pat-c${val % 6}`);
+      cell.classList.add('has-clip', `pat-c${val % 7}`);
       if (prev !== val) {
         cell.classList.add('clip-start');
         cell.textContent = shortPatName(bank[val] && bank[val].name, val);
@@ -266,7 +269,10 @@
     const val = lane[bar];
     const prev = bar > 0 ? lane[bar - 1] : 0;
     const next = bar < arr.bars - 1 ? lane[bar + 1] : 0;
-    cell.className = 'arr-cell' + (bar % 4 === 0 ? ' phrase-start' : '');
+    cell.className =
+      'arr-cell' +
+      (bar % 4 === 0 ? ' phrase-start' : '') +
+      (Math.floor(bar / 4) % 2 === 1 ? ' phrase-alt' : '');
     cell.textContent = '';
     if (val) {
       cell.classList.add('has-clip', loop.source === 'surge' ? 'loop-c-surge' : 'loop-c-simple');
