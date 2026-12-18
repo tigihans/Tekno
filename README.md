@@ -6,17 +6,21 @@ Zentrale Entwicklungsumgebung für den **TEkno Found-Sound Sequencer**, zukünft
 
 ```text
 ~/Documents/tekno/
+├── AGENTS.md               # Agenten-Richtlinien & laufende Workflows
 ├── apps/
 │   └── sequencer/          # TEkno FS-16 Step Sequencer (HTML/CSS/JS + Surge XT WASM)
 ├── shared/                 # Gemeinsame JS/CSS/WebAudio-Module für zukünftige Apps (/shared/)
 ├── engines/
 │   └── surge-wasm/         # C++/WASM-Wrapper-Quellen für Surge XT
+├── native/
+│   └── touchbar-app/       # Native Objective-C macOS Desktop-App (WKWebView + Touch Bar)
 ├── daw/
 │   └── ableton-tekno/      # Ableton-Projekt & Original-Clips
-├── samples/                # Zukünftige Sample-Packs & Exporte
+├── samples/                # Verarbeitete Samples & Exporte
+│   └── inbox/              # Eingang für Rohaufnahmen (npm run process:inbox)
 ├── releases/               # Gepackte ZIP-Releases (nicht in Git)
 ├── docs/                   # Architektur-Notizen & Ideen
-└── scripts/                # Dev-Server, Build- & Packaging-Skripte
+└── scripts/                # Dev-Server, Inbox-, Build- & Packaging-Skripte
 ```
 
 ## Desktop-Verknüpfungen
@@ -26,7 +30,17 @@ Die bisherigen Pfade bleiben über Symlinks bzw. den aktualisierten App-Launcher
 - `~/Desktop/TEkno` -> `~/Documents/tekno`
 - `~/Desktop/Projekte & Kreatives/TEkno Sequencer` -> `~/Documents/tekno/apps/sequencer`
 - `~/Desktop/Projekte & Kreatives/TEkno Project` -> `~/Documents/tekno/daw/ableton-tekno`
-- `~/Desktop/TEkno Sequencer.app` öffnet `apps/sequencer/index.html`
+- `~/Desktop/TEkno Sequencer.app` startet die native macOS Desktop-App mit Touch-Bar-Unterstützung (`apps/sequencer/index.html`)
+
+## Features
+
+- **FS-16 Found-Sound Drum Sequencer** (`apps/sequencer/app.js`, `samples.js`, `midi.js`): 25 eingebettete 48-kHz-Samples (inkl. `B3 · Field Kit`), Pattern-Bank und Web MIDI.
+- **Melodischer Synth-Sequencer** (`apps/sequencer/synth-seq.js`): Wiederholbare Piano-Roll-Patterns für **Simple Synth** und **Surge XT WASM** (`surge.js`).
+- **Frozen Synth Audio Loops** (`apps/sequencer/synth-loops.js`): `SAVE LOOP` rendert den aktuellen Synth-Sound offline als eingefrorenen Audio-Loop (IndexedDB, Wellenform, BPM-Sync, Mute/Delete/Reverse/Volume/WAV-Download).
+- **Ableton-Style Arrangement View & Track-Export** (`apps/sequencer/arrangement.js`): Mehr-Takt-Timeline (`16/32/64/128` Takte) für Drum-Patterns und Synth-Loops, Live-Aufnahme (`● REC TRACK`) und Offline-WAV-Export (`⬇ EXPORT WAV`).
+- **Sample Library Organizer** (`apps/sequencer/sample-manager.js`): Filtern, Vorhören, Kategorisieren, Aktivieren/Deaktivieren fürs Kit sowie Ausblenden/Wiederherstellen gesammelter Samples.
+- **Sample-Eingang (`samples/inbox/`)** (`scripts/process-inbox.mjs`): Automatisches Trimmen, Normalisieren (-1 dBFS), 48-kHz-Mono-WAV-Export, Einbetten in `apps/sequencer/samples.js` und Archivieren der Rohaufnahmen.
+- **Native macOS Desktop-App & Touch Bar** (`native/touchbar-app/TEknoTouchBar.m` → `~/Desktop/TEkno Sequencer.app`): Play/Stop, Sound-Picker und 16-Bar-Step-Strip direkt auf der MacBook-Pro-Touch-Bar (Touch Bar in den macOS-Systemeinstellungen auf „App-Steuerung“).
 
 ## Schnellstart
 
@@ -45,6 +59,12 @@ npm run dev -- sequencer --port 3000 --open
 # Neue App unter apps/<name> anlegen
 npm run new:app -- mein-synth
 
+# Rohaufnahmen aus samples/inbox/ verarbeiten & in samples.js einbetten
+npm run process:inbox
+
+# Native macOS Touch-Bar-App neu bauen & signieren
+npm run build:touchbar
+
 # Surge XT WASM neu kompilieren und nach apps/sequencer/ kopieren
 npm run build:surge
 
@@ -55,3 +75,14 @@ npm run package
 ## Hinweis zu Surge WASM (`~/tekno-build`)
 
 Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-build` liegen, da `CMakeCache.txt`, `build.ninja` und `emsdk` feste Pfade enthalten. `engines/surge-wasm/.toolchain` verweist per Symlink darauf, und `npm run build:surge` synchronisiert automatisch Änderungen an `engines/surge-wasm/surge_web.cpp` vor dem Build.
+
+## Changelog / Fertige Tasks
+
+- **README- & GitHub-Workflow automatisiert**: Feste Regel in `AGENTS.md` hinterlegt (jeder fertige Task wird in `README.md` dokumentiert und auf GitHub gepusht) und `README.md` vollständig aktualisiert.
+- **Arrangement View & Touch Bar repariert** (`15a23b5`): CSS-Kaskadenfehler bei Arrangement-Clips behoben (alle Takte sichtbar, inkl. `B3 · Field Kit`), native `WKContentView`-Touch-Bar-Responder, 685pt-Layout und ad-hoc Code-Signing korrigiert.
+- **8 Field-Samples, Sample Library Organizer & macOS Touch Bar App** (`476a53f`): `Schiedhaldenstrasse 9–15` & `Treppe 1` extrahiert und als Pattern `B3 · Field Kit` angelegt, `SAMPLE LIBRARY`-Verwaltung ergänzt und native Objective-C Desktop-App mit Touch Bar gebaut.
+- **Ableton-Style Arrangement View & Full-Track WAV Recorder** (`7672950`): Timeline über `16/32/64/128` Takte, Live-Master-Aufnahme und Offline-WAV-Export.
+- **Frozen Synth Audio Loops (`SYNTH LOOPS`)** (`632d418`): `SAVE LOOP` nimmt Simple Synth & Surge XT offline als unveränderbare Audio-Loops mit IndexedDB-Speicher auf.
+- **Melodischer Synth-Sequencer** (`6071b8f`): Wiederholbarer Piano-Roll-Sequencer für Simple Synth und Surge XT.
+- **Sample-Eingang (`samples/inbox/`) & `bass_tiefer`** (`04c6b58`, `126e5aa`, `6f6a7b7`): Automatisiertes Inbox-Skript (`npm run process:inbox`), Import von `Bass tiefer.m4a` und Fix für fehlende Tracks in gespeicherten Patterns.
+- **Entwicklungsumgebung & `AGENTS.md` eingerichtet** (`ba56869`, `7b9c756`): Modulares Repo unter `~/Documents/tekno`, Desktop-Symlinks, GitHub-SSH-Setup (`tigihans/Tekno`) und Karpathy-basierte `AGENTS.md`.

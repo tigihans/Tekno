@@ -76,6 +76,8 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - `npm run dev:open` — start dev server and open browser
 - `npm run dev -- <app> --port <n>` — serve another app from `apps/<app>`
 - `npm run new:app -- <name>` — scaffold a new app in `apps/<name>`
+- `npm run process:inbox` — extract, trim, normalize (-1 dBFS), and embed raw audio files from `samples/inbox/` into `samples/` and `apps/sequencer/samples.js`
+- `npm run build:touchbar` — compile and ad-hoc codesign `native/touchbar-app/TEknoTouchBar.m` into `~/Desktop/TEkno Sequencer.app`
 - `npm run build:surge` — sync `engines/surge-wasm/surge_web.cpp` and `stubs/execinfo.h` to `~/tekno-build`, rebuild `surge_web` with `ninja`, copy `surge_web.js` to `apps/sequencer/`
 - `npm run package` — package `apps/sequencer` into `releases/sequencer-YYYYMMDD.zip`
 - Syntax check scripts:
@@ -85,14 +87,18 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - `apps/sequencer/` — TEkno FS-16 Found-Sound Step Sequencer + Surge XT panel
 - `shared/` — shared JS/CSS/WebAudio modules (served at `/shared/` in dev server)
 - `engines/surge-wasm/` — C++ wrapper (`surge_web.cpp`) and `stubs/execinfo.h` (`.toolchain` symlinks to `~/tekno-build`)
+- `native/touchbar-app/` — native Objective-C macOS `WKWebView` + Touch Bar desktop app (`TEknoTouchBar.m`)
 - `daw/ableton-tekno/` — Ableton Live sets and raw found-sound recordings
-- `samples/`, `docs/`, `releases/`, `scripts/`
+- `samples/` (incl. `samples/inbox/`), `docs/`, `releases/`, `scripts/`
 
 ### Boundaries / Don'ts
 - Do **not** move or delete `~/tekno-build` (contains hardcoded CMake/emsdk paths).
-- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, or `engines/surge-wasm/.toolchain`.
+- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, `engines/surge-wasm/.toolchain`, `samples/.raw-archive/`, or `native/touchbar-app/build/`.
 - Keep `apps/sequencer/index.html` standalone and offline-openable via `file://` (do not hardcode dev-server reload scripts into source HTML; `scripts/dev.mjs` injects reload dynamically).
 - Keep the workspace zero-dependency unless explicitly asked to add npm packages.
 
 ### Ongoing Inbox Workflow (`samples/inbox/`)
 - Whenever raw audio files are present in `samples/inbox/`, run `npm run process:inbox` to trim silence, normalize to -1 dBFS, export a 48 kHz mono WAV into `samples/`, embed it into `apps/sequencer/samples.js`, and archive the raw file.
+
+### Ongoing GitHub & README Workflow
+- After **every** completed task, update `README.md` (relevant feature/command sections + a new entry in `## Changelog / Fertige Tasks`), commit all changes cleanly, and push to GitHub (`git push origin master`).
