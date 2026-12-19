@@ -302,6 +302,31 @@
       });
     });
 
+    // Trackpad / Magic Mouse horizontal swipe to switch 32-step bar pages
+    let wheelAccumX = 0;
+    let lastWheelMs = 0;
+    let lastSwipeMs = 0;
+    root.addEventListener('wheel', (e) => {
+      if (seq.length !== 32) return;
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2 || Math.abs(e.deltaX) < 1) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelMs > 180) wheelAccumX = 0;
+      lastWheelMs = now;
+      wheelAccumX += e.deltaX;
+      if (Math.abs(wheelAccumX) >= 36 && now - lastSwipeMs > 280) {
+        const target = wheelAccumX > 0 ? 1 : 0;
+        wheelAccumX = 0;
+        if (seq.page !== target) {
+          seq.page = target;
+          lastSwipeMs = now;
+          syncControlsUI();
+          renderGrid();
+          saveAllState();
+        }
+      }
+    }, { passive: false });
+
     gateInput.addEventListener('input', () => {
       seq.gate = Number(gateInput.value);
       gateValEl.textContent = `${seq.gate}%`;

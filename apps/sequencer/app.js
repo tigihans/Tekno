@@ -825,10 +825,42 @@
     syncGridFromState();
   }
 
+  function setBarPage(nextPage) {
+    if (state.stepsLen !== 32) return false;
+    const target = nextPage ? 1 : 0;
+    if (state.page === target) return false;
+    state.page = target;
+    syncLenPageUI();
+    setStatus(target === 0 ? 'Bar page: A (1–16)' : 'Bar page: B (17–32)');
+    return true;
+  }
+
   len16Btn.addEventListener('click', () => { state.stepsLen = 16; saveState(); syncLenPageUI(); });
   len32Btn.addEventListener('click', () => { state.stepsLen = 32; saveState(); syncLenPageUI(); });
-  pageABtn.addEventListener('click', () => { state.page = 0; syncLenPageUI(); });
-  pageBBtn.addEventListener('click', () => { state.page = 1; syncLenPageUI(); });
+  pageABtn.addEventListener('click', () => setBarPage(0));
+  pageBBtn.addEventListener('click', () => setBarPage(1));
+
+  // Trackpad / Magic Mouse horizontal swipe to switch Bar Page A/B
+  let wheelAccumX = 0;
+  let lastWheelMs = 0;
+  let lastSwipeMs = 0;
+  const onBarPageWheel = (e) => {
+    if (state.stepsLen !== 32) return;
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * 1.2 || Math.abs(e.deltaX) < 1) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - lastWheelMs > 180) wheelAccumX = 0;
+    lastWheelMs = now;
+    wheelAccumX += e.deltaX;
+    if (Math.abs(wheelAccumX) >= 36 && now - lastSwipeMs > 280) {
+      const target = wheelAccumX > 0 ? 1 : 0;
+      wheelAccumX = 0;
+      if (setBarPage(target)) lastSwipeMs = now;
+    }
+  };
+  [seqEl, document.querySelector('.grid-header'), pageBox].forEach((el) => {
+    if (el) el.addEventListener('wheel', onBarPageWheel, { passive: false });
+  });
 
   // Master FX Sliders
   const fxSyncFns = [];
@@ -1156,13 +1188,28 @@
 
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
-    if (e.target.tagName === 'INPUT') return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
     if (e.code === 'Space') {
       e.preventDefault();
       if (window.__arrangement && window.__arrangement.isPlaying()) {
         window.__arrangement.stop();
       } else {
         togglePlay();
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'ArrowLeft') {
+      if (state.stepsLen === 32) {
+        e.preventDefault();
+        setBarPage(0);
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'ArrowRight') {
+      if (state.stepsLen === 32) {
+        e.preventDefault();
+        setBarPage(1);
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'Tab') {
+      if (state.stepsLen === 32) {
+        e.preventDefault();
+        setBarPage(state.page === 0 ? 1 : 0);
       }
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
       const idx = Number(e.key) - 1;
