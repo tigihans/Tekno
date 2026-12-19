@@ -194,7 +194,12 @@
     const right = loop.right;
     const step = Math.max(1, Math.floor(left.length / bars));
     const mid = h / 2;
-    g.fillStyle = loop.source === 'surge' ? 'rgba(255, 94, 58, 0.78)' : 'rgba(62, 224, 156, 0.78)';
+    g.fillStyle =
+      loop.source === 'surge'
+        ? 'rgba(255, 94, 58, 0.78)'
+        : loop.source === 'vocal'
+          ? 'rgba(194, 120, 255, 0.82)'
+          : 'rgba(62, 224, 156, 0.78)';
 
     const barW = w / bars;
     for (let b = 0; b < bars; b++) {
@@ -399,7 +404,7 @@
   });
 
   function nextName(source) {
-    const prefix = source === 'surge' ? 'Surge Loop' : 'Simple Loop';
+    const prefix = source === 'surge' ? 'Surge Loop' : source === 'vocal' ? 'Vocal Loop' : 'Simple Loop';
     const used = new Set(loops.map((l) => l.name));
     let n = 1;
     while (used.has(`${prefix} ${n}`)) n += 1;
@@ -489,7 +494,7 @@
       loops.push({
         id: r.id,
         name: r.name || 'Synth Loop',
-        source: r.source === 'surge' ? 'surge' : 'simple',
+        source: r.source === 'surge' ? 'surge' : r.source === 'vocal' ? 'vocal' : 'simple',
         steps: [8, 16, 32].includes(r.steps) ? r.steps : 16,
         bpm: Number.isFinite(r.bpm) ? r.bpm : 132,
         sampleRate: r.sampleRate,
@@ -591,7 +596,7 @@
     return {
       id: r.id || ('loop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
       name: (r.name || 'Synth Loop').trim().slice(0, 24),
-      source: r.source === 'surge' ? 'surge' : 'simple',
+      source: r.source === 'surge' ? 'surge' : r.source === 'vocal' ? 'vocal' : 'simple',
       steps: [8, 16, 32].includes(r.steps) ? r.steps : 16,
       bpm: Number.isFinite(r.bpm) ? r.bpm : 132,
       sampleRate: Number.isFinite(r.sampleRate) ? r.sampleRate : 48000,

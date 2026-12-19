@@ -10,6 +10,7 @@
     "package": "bash scripts/package-app.sh",
     "new:app": "node scripts/new-app.mjs",
     "process:inbox": "node scripts/process-inbox.mjs",
+    "process:vocals": "node scripts/process-vocals.mjs",
     "build:touchbar": "bash scripts/build-touchbar-app.sh"
   }
 }

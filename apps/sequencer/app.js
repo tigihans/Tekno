@@ -1634,6 +1634,94 @@
     });
   }
 
+  function audioBufferToBase64Wav(buffer) {
+    const numCh = buffer.numberOfChannels;
+    const sr = buffer.sampleRate;
+    const len = buffer.length;
+    const byteLen = len * numCh * 2;
+    const ab = new ArrayBuffer(44 + byteLen);
+    const view = new DataView(ab);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+
+    writeStr(0, 'RIFF');
+    view.setUint32(4, 36 + byteLen, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, numCh, true);
+    view.setUint32(24, sr, true);
+    view.setUint32(28, sr * numCh * 2, true);
+    view.setUint16(32, numCh * 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    view.setUint32(40, byteLen, true);
+
+    const chans = [];
+    for (let c = 0; c < numCh; c++) chans.push(buffer.getChannelData(c));
+    let offset = 44;
+    for (let i = 0; i < len; i++) {
+      for (let c = 0; c < numCh; c++) {
+        const s = Math.max(-1, Math.min(1, chans[c][i]));
+        view.setInt16(offset, s < 0 ? s * 32768 : s * 32767, true);
+        offset += 2;
+      }
+    }
+    const u8 = new Uint8Array(ab);
+    const CHUNK = 0x8000;
+    let bin = '';
+    for (let i = 0; i < u8.length; i += CHUNK) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + CHUNK));
+    }
+    return btoa(bin);
+  }
+
+  function addCustomSample({ id, label, group = 'perc', buffer }) {
+    if (!buffer) return null;
+    const baseSlug = String(id || label || 'vocal_slice')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || 'vocal_slice';
+    let finalId = baseSlug;
+    let n = 2;
+    while (KIT.some((t) => t.id === finalId) && !id) {
+      finalId = `${baseSlug}_${n++}`;
+    }
+    const b64 = audioBufferToBase64Wav(buffer);
+    let item = KIT.find((t) => t.id === finalId);
+    if (item) {
+      item.b64 = b64;
+      if (label) item.label = String(label).slice(0, 28);
+      if (group) item.group = group;
+    } else {
+      const maxMidi = KIT.reduce((m, x) => Math.max(m, x.midi || 35), 35);
+      item = {
+        id: finalId,
+        midi: Math.min(127, maxMidi + 1),
+        label: String(label || finalId).slice(0, 28),
+        group: GROUPS_ORDER.includes(group) ? group : 'perc',
+        choke: 0,
+        vol: 0.9,
+        pitch: 0,
+        delay: 0.1,
+        rev: 0.15,
+        b64,
+      };
+      KIT.push(item);
+    }
+    buffers[item.id] = buffer;
+    ensureTrackDefaultsForKit();
+    state.bank.forEach((p) => { p.grid = ensureGridTracks(p && p.grid); });
+    delete sampleOrg.hidden[item.id];
+    delete sampleOrg.deleted[item.id];
+    saveSampleOrg();
+    saveState();
+    notifyOrgChanged();
+    pushTouchBarState();
+    return item;
+  }
+
   window.__tekno = {
     ensureAudio,
     ctx: () => audioCtx,
@@ -1711,6 +1799,7 @@
         flashPad(item.id);
       },
       onOrgChange: (fn) => orgListeners.add(fn),
+      addCustomSample,
     },
     synth: {
       playScheduled: synthPlayScheduled,

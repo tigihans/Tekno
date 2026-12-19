@@ -148,6 +148,19 @@
       </div>
     </section>
 
+    <!-- Vocal Lab (collapsible vocal chopper, distortion & extraction rack) -->
+    <section class="synth-rack vocal-rack" id="vocalRack">
+      <button class="synth-head" id="vocalToggle" aria-expanded="false">
+        <span class="synth-caret">&#9656;</span>
+        <span class="strip-label">VOCAL LAB</span>
+        <span class="synth-sub" id="vocalSummary">cut &middot; pitch &middot; distort &middot; crush &middot; gate &middot; send to kit / arrangement</span>
+        <span class="seq-badge" id="vocalBadge" hidden>PLAYING</span>
+      </button>
+      <div class="synth-body vocal-body" id="vocalBody" hidden>
+        <div id="vocalMount"></div>
+      </div>
+    </section>
+
     <!-- Recorded Synth Loops (frozen audio loops synced to transport) -->
     <section class="loops-section" id="synthLoopsSection">
       <div class="loops-head">
@@ -215,6 +228,8 @@
   <script src="synth-loops.js"></script>
   <script src="synth-seq.js"></script>
   <script src="arrangement.js"></script>
+  <script src="vocals.js"></script>
+  <script src="vocal-lab.js"></script>
   <script src="sample-manager.js"></script>
   <script src="project.js"></script>
   <script src="midi.js"></script>

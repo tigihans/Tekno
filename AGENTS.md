@@ -77,6 +77,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - `npm run dev -- <app> --port <n>` — serve another app from `apps/<app>`
 - `npm run new:app -- <name>` — scaffold a new app in `apps/<name>`
 - `npm run process:inbox` — extract, trim, normalize (-1 dBFS), and embed raw audio files from `samples/inbox/` into `samples/` and `apps/sequencer/samples.js`
+- `npm run process:vocals` — run local AI vocal stem separation (UVR-MDX-NET-Voc_FT ONNX via `scripts/.vocal-venv/`), save 48 kHz mono stems to `samples/vocals/`, embed into `apps/sequencer/vocals.js`, and archive raw files from `samples/vocals/inbox/` (use `--dry` to skip AI separation or `--setup-only` to bootstrap venv + model)
 - `npm run build:touchbar` — compile and ad-hoc codesign `native/touchbar-app/TEknoTouchBar.m` into `~/Desktop/TEkno Sequencer.app`
 - `npm run build:surge` — sync `engines/surge-wasm/surge_web.cpp` and `stubs/execinfo.h` to `~/tekno-build`, rebuild `surge_web` with `ninja`, copy `surge_web.js` to `apps/sequencer/`
 - `npm run package` — package `apps/sequencer` into `releases/sequencer-YYYYMMDD.zip`
@@ -93,12 +94,15 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 
 ### Boundaries / Don'ts
 - Do **not** move or delete `~/tekno-build` (contains hardcoded CMake/emsdk paths).
-- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, `engines/surge-wasm/.toolchain`, `samples/.raw-archive/`, or `native/touchbar-app/build/`.
+- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, `engines/surge-wasm/.toolchain`, `samples/.raw-archive/`, `samples/vocals/.raw-archive/`, `scripts/.vocal-venv/`, `scripts/.vocal-models/`, or `native/touchbar-app/build/`.
 - Keep `apps/sequencer/index.html` standalone and offline-openable via `file://` (do not hardcode dev-server reload scripts into source HTML; `scripts/dev.mjs` injects reload dynamically).
 - Keep the workspace zero-dependency unless explicitly asked to add npm packages.
 
 ### Ongoing Inbox Workflow (`samples/inbox/`)
 - Whenever raw audio files are present in `samples/inbox/`, run `npm run process:inbox` to trim silence, normalize to -1 dBFS, export a 48 kHz mono WAV into `samples/`, embed it into `apps/sequencer/samples.js`, and archive the raw file.
+
+### Ongoing Vocals Inbox Workflow (`samples/vocals/inbox/`)
+- Whenever raw songs or vocal recordings are present in `samples/vocals/inbox/`, run `npm run process:vocals` (or `npm run process:vocals -- --dry` for already-dry voice recordings) to isolate the vocal stem locally via ONNX (`UVR-MDX-NET-Voc_FT.onnx`), trim silence, normalize to -1 dBFS, export a 48 kHz mono WAV into `samples/vocals/`, embed it into `apps/sequencer/vocals.js`, and archive the raw file to `samples/vocals/.raw-archive/`.
 
 ### Ongoing GitHub & README Workflow
 - After **every** completed task, update `README.md` (relevant feature/command sections + a new entry in `## Changelog / Fertige Tasks`), commit all changes cleanly, and push to GitHub (`git push origin master`).

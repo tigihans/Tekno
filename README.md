@@ -17,7 +17,8 @@ Zentrale Entwicklungsumgebung für den **TEkno Found-Sound Sequencer**, zukünft
 ├── daw/
 │   └── ableton-tekno/      # Ableton-Projekt & Original-Clips
 ├── samples/                # Verarbeitete Samples & Exporte
-│   └── inbox/              # Eingang für Rohaufnahmen (npm run process:inbox)
+│   ├── inbox/              # Eingang für Rohaufnahmen (npm run process:inbox)
+│   └── vocals/             # Extrahierte Vocal-Stems & vocals/inbox/ (npm run process:vocals)
 ├── projects/               # Gespeicherte .tekno-Projekte & „Collect All & Save“-Ordner (nicht in Git)
 ├── releases/               # Gepackte ZIP-Releases (nicht in Git)
 ├── docs/                   # Architektur-Notizen & Ideen
@@ -42,6 +43,7 @@ Die bisherigen Pfade bleiben über Symlinks bzw. den aktualisierten App-Launcher
 - **Ableton-Style Arrangement View & Track-Export** (`apps/sequencer/arrangement.js`): Mehr-Takt-Timeline (`16/32/64/128` Takte) für Drum-Patterns, Live-**Simple-Synth**-/Live-**Surge-XT**-Sequenzen und Synth-Loops mit eigenem Channel-Strip pro Spur (Volume, LP/HP-Filter, Resonance, Delay/Reverb-Sends, Mute/Solo), Ein-Klick-**Quicksave** (`⚡ QUICKSAVE` / `⚡ → ARR`) der aktuell hörbaren Parts, Live-Aufnahme (`● REC TRACK`) und Offline-WAV-Export (`⬇ EXPORT WAV`).
 - **Sample Library Organizer** (`apps/sequencer/sample-manager.js`): Filtern, Vorhören, Kategorisieren, Aktivieren/Deaktivieren fürs Kit sowie Ausblenden/Wiederherstellen gesammelter Samples.
 - **Sample-Eingang (`samples/inbox/`)** (`scripts/process-inbox.mjs`): Automatisches Trimmen, Normalisieren (-1 dBFS), 48-kHz-Mono-WAV-Export, Einbetten in `apps/sequencer/samples.js` und Archivieren der Rohaufnahmen.
+- **Vocal Extraction Inbox & VOCAL LAB** (`scripts/process-vocals.mjs`, `scripts/extract_vocal.py`, `apps/sequencer/vocal-lab.js`, `vocals.js`): Songs oder Aufnahmen in `samples/vocals/inbox/` ablegen und per `npm run process:vocals` lokal mit AI (UVR-MDX-NET-Voc_FT ONNX, kein Cloud-Upload) als 48-kHz-Vocal-Stem extrahieren (`--dry` für bereits trockene Sprachaufnahmen). Im einklappbaren **VOCAL LAB** lassen sich Vocals schneiden/croppen, umkehren, pitchen (`-24..+24 st`), verzerren (Drive, Bitcrush, Ring-Mod), filtern (HPF/LPF/Res), im BPM-Takt gaten (`1/8` / `1/16`), mit Delay/Reverb versehen und direkt als **Drum Pad**, **Vocal Loop** (Synth Loops / Arrangement View) oder **WAV** exportieren.
 - **Native macOS Desktop-App & Touch Bar** (`native/touchbar-app/TEknoTouchBar.m` → `~/Desktop/TEkno Sequencer.app`): Play/Stop, Sound-Picker und 16-Bar-Step-Strip direkt auf der MacBook-Pro-Touch-Bar (Touch Bar in den macOS-Systemeinstellungen auf „App-Steuerung“).
 
 ## Schnellstart
@@ -64,6 +66,12 @@ npm run new:app -- mein-synth
 # Rohaufnahmen aus samples/inbox/ verarbeiten & in samples.js einbetten
 npm run process:inbox
 
+# Songs aus samples/vocals/inbox/ lokal per AI in Vocal-Stems trennen & in vocals.js einbetten
+npm run process:vocals
+
+# Bereits trockene Sprachaufnahmen nur trimmen/normalisieren (ohne AI-Trennung)
+npm run process:vocals -- --dry
+
 # Native macOS Touch-Bar-App neu bauen & signieren
 npm run build:touchbar
 
@@ -80,6 +88,7 @@ Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-bu
 
 ## Changelog / Fertige Tasks
 
+- **Vocal Extraction Inbox & VOCAL LAB**: Lokale AI-Vocal-Extraktion (`scripts/extract_vocal.py` + `scripts/process-vocals.mjs`, UVR-MDX-NET-Voc_FT ONNX in lokalem `scripts/.vocal-venv/`) für `samples/vocals/inbox/` (`npm run process:vocals`, `--dry`, `--rebuild`, `--setup-only`) sowie neues einklappbares **VOCAL LAB** (`apps/sequencer/vocal-lab.js`, `vocals.js`) mit interaktivem Waveform-Cutter (`TRIM`/`CROP`/`UNDO`/`REV`), Pitch, Drive, Bitcrush, Ring-Mod, HPF/LPF, BPM-Gate, 5 Presets, Drag-and-Drop und Export zu **Drum Pad** (`→ DRUM PAD`), **Synth Loops / Arrangement View** (`→ LOOP / ARR`, violetter Vocal-Akzent) und **WAV**.
 - **Arrangement View Upgrade (Per-Lane Mixer/Filter, Live Synths & Quicksave)**: Jede Spur in der Arrangement View (`DRUMS`, Live `SIMPLE SYNTH`, Live `SURGE XT` und alle eingefrorenen Synth-Loops) hat jetzt einen eigenen Live- & Offline-Channel-Strip (`VOL`, `LP`/`HP`, `FLT`, `RES`, `DLY`, `REV`, `M`, `S`). Zusätzlich gibt es Live-Spuren für `SIMPLE SYNTH` & `SURGE XT` sowie Ein-Klick-**Quicksave** (`⚡ QUICKSAVE` / `⚡ → ARR`), das ausschließlich die aktuell hörbaren Drum-Tracks (als wiederverwendbaren Snapshot-Clip in der Palette), aktiven Live-Synths und unmuteten Synth-Loops direkt in die nächsten freien Takte schreibt. `Collect All & Save` erfasst Samples aus gespeicherten Snapshots mit.
 - **Ableton-artige Projekt-Speicherung (`Save` & `Collect All & Save`)**: Obere Project-Leiste (`NEW`, `OPEN`, `SAVE`, `SAVE AS`, `COLLECT ALL & SAVE`) in `apps/sequencer/project.js` sowie natives `File`/`Edit`-Menü und Dateidialog-Bridge in `native/touchbar-app/TEknoTouchBar.m` (`~/Desktop/TEkno Sequencer.app`) eingebaut. Standard-Save speichert schlanke `.tekno`-Dateien; `Collect All & Save` legt einen eigenständigen Projektordner unter `projects/` mit allen genutzten `Samples/*.wav` und `SynthLoops/*.wav` an (Browser-Fallback: Ordner-Dialog oder unkomprimiertes `.tekno.zip`).
 - **README- & GitHub-Workflow automatisiert**: Feste Regel in `AGENTS.md` hinterlegt (jeder fertige Task wird in `README.md` dokumentiert und auf GitHub gepusht) und `README.md` vollständig aktualisiert.

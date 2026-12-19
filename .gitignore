@@ -9,6 +9,9 @@ engines/surge-wasm/.toolchain
 daw/**/Backup/
 daw/**/*.asd
 samples/.raw-archive/
+samples/vocals/.raw-archive/
+scripts/.vocal-venv/
+scripts/.vocal-models/
 native/touchbar-app/build/
 projects/*
 !projects/.gitkeep

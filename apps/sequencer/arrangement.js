@@ -704,7 +704,7 @@
 
   function refreshLoopRowVisuals(loop) {
     const lane = ensureLoopLane(loop.id);
-    const clipCls = loop.source === 'surge' ? 'loop-c-surge' : 'loop-c-simple';
+    const clipCls = loop.source === 'surge' ? 'loop-c-surge' : loop.source === 'vocal' ? 'loop-c-vocal' : 'loop-c-simple';
     const label = loop.name.slice(0, 8);
     gridEl.querySelectorAll(`.arr-cell[data-lane="${loop.id}"]`).forEach((cell) => {
       applyBinaryCell(cell, Number(cell.dataset.bar), lane, clipCls, label);
@@ -825,8 +825,8 @@
     // Frozen Synth Loop Rows
     loops.forEach((loop) => {
       const lane = ensureLoopLane(loop.id);
-      const dotCls = loop.source === 'surge' ? 'arr-dot-surge' : 'arr-dot-simple';
-      const clipCls = loop.source === 'surge' ? 'loop-c-surge' : 'loop-c-simple';
+      const dotCls = loop.source === 'surge' ? 'arr-dot-surge' : loop.source === 'vocal' ? 'arr-dot-vocal' : 'arr-dot-simple';
+      const clipCls = loop.source === 'surge' ? 'loop-c-surge' : loop.source === 'vocal' ? 'loop-c-vocal' : 'loop-c-simple';
       gridEl.appendChild(
         makeTrackHeader(loop.id, dotCls, loop.name, `${loop.steps}st`, { loopObj: loop }),
       );
