@@ -704,11 +704,42 @@
   syncToolbarUI();
   updateSummaryAndTimecode(0);
 
+  function applyState(raw) {
+    stopArrangement();
+    const base = makeEmptyState(32);
+    if (raw && typeof raw === 'object') {
+      base.bars = BAR_OPTIONS.includes(raw.bars) ? raw.bars : 32;
+      base.selectedDrumPat = Number.isInteger(raw.selectedDrumPat) ? Math.max(0, raw.selectedDrumPat) : 0;
+      base.loopSong = Boolean(raw.loopSong);
+      base.drums = resizeArray(raw.drums, base.bars, null).map((v) =>
+        Number.isInteger(v) && v >= 0 && v < 16 ? v : null,
+      );
+      base.loops = {};
+      if (raw.loops && typeof raw.loops === 'object') {
+        for (const [id, lane] of Object.entries(raw.loops)) {
+          base.loops[id] = resizeArray(lane, base.bars, 0).map((v) => (v ? 1 : 0));
+        }
+      }
+      base.trackMute = raw.trackMute && typeof raw.trackMute === 'object' ? { ...raw.trackMute } : {};
+      base.trackSolo = raw.trackSolo && typeof raw.trackSolo === 'object' ? { ...raw.trackSolo } : {};
+    }
+    Object.assign(arr, base);
+    arrStep = 0;
+    arrEndStep = arr.bars * 16;
+    saveState();
+    renderPalette();
+    renderGrid();
+    syncToolbarUI();
+    updateSummaryAndTimecode(0);
+  }
+
   window.__arrangement = {
     isPlaying: () => isArrPlaying,
     isRecording: () => isArrRecording,
     stop: stopArrangement,
     exportWav: exportArrangementWav,
     getState: () => arr,
+    applyState,
+    reset: () => applyState(makeEmptyState(32)),
   };
 })();

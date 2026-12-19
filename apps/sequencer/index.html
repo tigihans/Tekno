@@ -8,6 +8,22 @@
 </head>
 <body>
   <div class="machine">
+    <!-- Project Save / Collect All & Save Bar -->
+    <section class="project-bar" id="projectBar">
+      <div class="project-info">
+        <span class="strip-label">PROJECT</span>
+        <input type="text" id="projectNameInput" class="project-name-input" value="Untitled" maxlength="48" spellcheck="false" title="Project name" />
+        <span class="project-badge" id="projectModeBadge" title="Not saved yet">UNSAVED</span>
+      </div>
+      <div class="project-actions">
+        <button type="button" class="btn-mini" id="projNewBtn" title="New blank project (⌘N)">NEW</button>
+        <button type="button" class="btn-action" id="projOpenBtn" title="Open .tekno file, project folder, or .tekno.zip (⌘O)">OPEN</button>
+        <button type="button" class="btn-action" id="projSaveBtn" title="Standard Save — lightweight .tekno file (⌘S)">SAVE</button>
+        <button type="button" class="btn-mini" id="projSaveAsBtn" title="Standard Save As — new .tekno file (⇧⌘S)">SAVE AS</button>
+        <button type="button" class="btn-collect" id="projCollectBtn" title="Collect All &amp; Save — creates project folder with all Samples &amp; Synth Loops copied inside (⌥⌘S)">COLLECT ALL &amp; SAVE</button>
+      </div>
+    </section>
+
     <!-- Top Transport & Master Bar -->
     <header class="transport">
       <div class="brand">
@@ -199,6 +215,7 @@
   <script src="synth-seq.js"></script>
   <script src="arrangement.js"></script>
   <script src="sample-manager.js"></script>
+  <script src="project.js"></script>
   <script src="midi.js"></script>
 </body>
 </html>

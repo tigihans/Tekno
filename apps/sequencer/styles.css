@@ -238,6 +238,93 @@ html, body {
   cursor: wait;
 }
 
+/* ---------- Project Save / Collect All & Save Bar ---------- */
+.project-bar {
+  background: var(--chassis);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.48rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.project-info,
+.project-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.project-name-input {
+  background: var(--panel);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.28rem 0.55rem;
+  width: 190px;
+}
+
+.project-name-input:focus {
+  outline: none;
+  border-color: var(--click);
+}
+
+.project-badge {
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  padding: 0.18rem 0.46rem;
+  border-radius: 4px;
+  border: 1px solid var(--border-hi);
+  color: var(--muted);
+  background: var(--panel);
+  white-space: nowrap;
+}
+
+.project-badge.is-standard {
+  color: var(--hat);
+  border-color: rgba(78, 168, 255, 0.45);
+  background: rgba(78, 168, 255, 0.1);
+}
+
+.project-badge.is-collected {
+  color: var(--click);
+  border-color: rgba(62, 224, 156, 0.5);
+  background: rgba(62, 224, 156, 0.12);
+}
+
+.btn-collect {
+  appearance: none;
+  background: rgba(62, 224, 156, 0.12);
+  border: 1px solid rgba(62, 224, 156, 0.55);
+  color: var(--click);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.42rem 0.78rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-collect:hover {
+  background: rgba(62, 224, 156, 0.22);
+  border-color: var(--click);
+}
+
+.btn-collect:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
 /* ---------- Pattern Bank & Master FX Strip ---------- */
 .rack-strip {
   background: var(--chassis);

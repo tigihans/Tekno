@@ -10,3 +10,5 @@ daw/**/Backup/
 daw/**/*.asd
 samples/.raw-archive/
 native/touchbar-app/build/
+projects/*
+!projects/.gitkeep

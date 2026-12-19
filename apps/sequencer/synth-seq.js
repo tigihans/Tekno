@@ -55,6 +55,7 @@
   }
 
   const allState = loadAllState();
+  const instances = {};
   function saveAllState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(allState));
@@ -361,8 +362,29 @@
     syncControlsUI();
     renderGrid();
 
-    return { state: seq, renderGrid, saveFrozenLoop };
+    const api = {
+      state: seq,
+      renderGrid,
+      saveFrozenLoop,
+      syncFromState: () => {
+        backend.stopAll();
+        syncControlsUI();
+        renderGrid();
+      },
+    };
+    instances[id] = api;
+    return api;
   }
+
+  window.__synthSeq = {
+    getState: () => JSON.parse(JSON.stringify(allState)),
+    applyState: (raw) => {
+      Object.assign(allState.simple, normalizeSeqState(raw && raw.simple));
+      Object.assign(allState.surge, normalizeSeqState(raw && raw.surge));
+      saveAllState();
+      Object.values(instances).forEach((inst) => inst.syncFromState());
+    },
+  };
 
   // Simple Synth backend
   if (tekno.synth) {

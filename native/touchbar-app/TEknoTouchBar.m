@@ -246,11 +246,54 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     [appMenu addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     [appMenu addItemWithTitle:@"Quit TEkno Sequencer" action:@selector(terminate:) keyEquivalent:@"q"];
     appMenuItem.submenu = appMenu;
+
+    NSMenuItem *fileMenuItem = [[NSMenuItem alloc] init];
+    [mainMenu addItem:fileMenuItem];
+    NSMenu *fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    [fileMenu addItemWithTitle:@"New Project" action:@selector(onNewProject) keyEquivalent:@"n"];
+    [fileMenu addItemWithTitle:@"Open Project…" action:@selector(onOpenProject) keyEquivalent:@"o"];
+    [fileMenu addItem:[NSMenuItem separatorItem]];
+    [fileMenu addItemWithTitle:@"Save Project" action:@selector(onSaveProject) keyEquivalent:@"s"];
+    NSMenuItem *saveAsItem = [fileMenu addItemWithTitle:@"Save Project As…" action:@selector(onSaveProjectAs) keyEquivalent:@"S"];
+    saveAsItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    NSMenuItem *collectItem = [fileMenu addItemWithTitle:@"Collect All and Save…" action:@selector(onCollectAndSave) keyEquivalent:@"s"];
+    collectItem.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
+    fileMenuItem.submenu = fileMenu;
+
+    NSMenuItem *editMenuItem = [[NSMenuItem alloc] init];
+    [mainMenu addItem:editMenuItem];
+    NSMenu *editMenu = [[NSMenu alloc] initWithTitle:@"Edit"];
+    [editMenu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    [editMenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    [editMenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    [editMenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    editMenuItem.submenu = editMenu;
+
     [NSApplication sharedApplication].mainMenu = mainMenu;
 }
 
 - (void)onReloadApp {
     [self.webView reload];
+}
+
+- (void)onNewProject {
+    [self evalJS:@"window.__teknoProject && window.__teknoProject.newProject();"];
+}
+
+- (void)onOpenProject {
+    [self evalJS:@"window.__teknoProject && window.__teknoProject.openProject();"];
+}
+
+- (void)onSaveProject {
+    [self evalJS:@"window.__teknoProject && window.__teknoProject.save();"];
+}
+
+- (void)onSaveProjectAs {
+    [self evalJS:@"window.__teknoProject && window.__teknoProject.saveAs();"];
+}
+
+- (void)onCollectAndSave {
+    [self evalJS:@"window.__teknoProject && window.__teknoProject.collectAllAndSave();"];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -266,6 +309,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     [config.userContentController addScriptMessageHandler:self name:@"teknoTouchBar"];
+    [config.userContentController addScriptMessageHandler:self name:@"teknoProject"];
     config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     [config.preferences setValue:@YES forKey:@"allowFileAccessFromFileURLs"];
 
@@ -497,11 +541,252 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     [self.pickerItem dismissPopover:nil];
 }
 
+#pragma mark - Project File Bridge
+
+- (NSURL *)defaultProjectsDirURL {
+    NSURL *dir = [NSURL fileURLWithPath:@"/Users/johannesweisstanner/Documents/tekno/projects" isDirectory:YES];
+    [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (BOOL)isSafeRelativePath:(NSString *)rel {
+    if (![rel isKindOfClass:[NSString class]] || rel.length == 0) return NO;
+    if ([rel hasPrefix:@"/"] || [rel hasPrefix:@"\\"]) return NO;
+    NSArray<NSString *> *parts = [rel componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\"]];
+    for (NSString *p in parts) {
+        if ([p isEqualToString:@".."]) return NO;
+    }
+    return YES;
+}
+
+- (void)replyToProjectRequest:(NSString *)reqId payload:(NSDictionary *)payload {
+    if (![reqId isKindOfClass:[NSString class]]) return;
+    NSData *idData = [NSJSONSerialization dataWithJSONObject:@[reqId] options:0 error:nil];
+    NSData *bodyData = [NSJSONSerialization dataWithJSONObject:payload ?: @{} options:0 error:nil];
+    if (!idData || !bodyData) return;
+    NSString *idJson = [[NSString alloc] initWithData:idData encoding:NSUTF8StringEncoding];
+    NSString *bodyJson = [[NSString alloc] initWithData:bodyData encoding:NSUTF8StringEncoding];
+    bodyJson = [bodyJson stringByReplacingOccurrencesOfString:@"\u2028" withString:@"\\u2028"];
+    bodyJson = [bodyJson stringByReplacingOccurrencesOfString:@"\u2029" withString:@"\\u2029"];
+    NSString *js = [NSString stringWithFormat:@"window.__teknoProjectNativeReply && window.__teknoProjectNativeReply(%@[0], %@);", idJson, bodyJson];
+    [self evalJS:js];
+}
+
+- (void)handleProjectMessage:(NSDictionary *)body {
+    NSString *reqId = body[@"reqId"];
+    NSString *action = body[@"action"];
+    if (![action isKindOfClass:[NSString class]]) return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([action isEqualToString:@"setTitle"]) {
+            NSString *title = body[@"title"];
+            if ([title isKindOfClass:[NSString class]] && title.length > 0) {
+                self.window.title = title;
+            }
+            [self replyToProjectRequest:reqId payload:@{@"ok": @YES}];
+            return;
+        }
+
+        NSFileManager *fm = [NSFileManager defaultManager];
+
+        if ([action isEqualToString:@"saveFile"]) {
+            NSString *json = [body[@"json"] isKindOfClass:[NSString class]] ? body[@"json"] : @"{}";
+            NSString *name = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : @"Untitled";
+            NSString *existingPath = [body[@"path"] isKindOfClass:[NSString class]] ? body[@"path"] : @"";
+            NSURL *targetURL = nil;
+
+            if (existingPath.length > 0) {
+                targetURL = [NSURL fileURLWithPath:existingPath];
+            } else {
+                NSSavePanel *panel = [NSSavePanel savePanel];
+                panel.title = @"Save TEkno Project";
+                panel.directoryURL = [self defaultProjectsDirURL];
+                panel.canCreateDirectories = YES;
+                NSString *suggested = [name.pathExtension.lowercaseString isEqualToString:@"tekno"] ? name : [name stringByAppendingString:@".tekno"];
+                panel.nameFieldStringValue = suggested;
+                NSModalResponse resp = [panel runModal];
+                if (resp != NSModalResponseOK || !panel.URL) {
+                    [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"cancelled": @YES}];
+                    return;
+                }
+                targetURL = panel.URL;
+                if (targetURL.pathExtension.length == 0) {
+                    targetURL = [targetURL URLByAppendingPathExtension:@"tekno"];
+                }
+            }
+
+            NSError *err = nil;
+            BOOL ok = [json writeToURL:targetURL atomically:YES encoding:NSUTF8StringEncoding error:&err];
+            if (!ok) {
+                [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"error": err.localizedDescription ?: @"Failed to write file"}];
+                return;
+            }
+            NSString *savedName = targetURL.URLByDeletingPathExtension.lastPathComponent ?: name;
+            [self replyToProjectRequest:reqId payload:@{@"ok": @YES, @"path": targetURL.path, @"name": savedName}];
+            return;
+        }
+
+        if ([action isEqualToString:@"collectAndSave"]) {
+            NSString *json = [body[@"json"] isKindOfClass:[NSString class]] ? body[@"json"] : @"{}";
+            NSString *name = [body[@"name"] isKindOfClass:[NSString class]] ? body[@"name"] : @"Untitled";
+            NSString *slug = [body[@"slug"] isKindOfClass:[NSString class]] ? body[@"slug"] : @"untitled";
+            NSString *existingDir = [body[@"dirPath"] isKindOfClass:[NSString class]] ? body[@"dirPath"] : @"";
+            NSString *existingFile = [body[@"filePath"] isKindOfClass:[NSString class]] ? body[@"filePath"] : @"";
+            NSArray *files = [body[@"files"] isKindOfClass:[NSArray class]] ? body[@"files"] : @[];
+
+            NSURL *dirURL = nil;
+            if (existingDir.length > 0) {
+                dirURL = [NSURL fileURLWithPath:existingDir isDirectory:YES];
+            } else {
+                NSSavePanel *panel = [NSSavePanel savePanel];
+                panel.title = @"Collect All and Save";
+                panel.prompt = @"Collect & Save";
+                panel.message = @"Creates a self-contained project folder with all Samples & Synth Loops copied inside.";
+                panel.directoryURL = [self defaultProjectsDirURL];
+                panel.canCreateDirectories = YES;
+                panel.nameFieldStringValue = [name hasSuffix:@" Project"] ? name : [name stringByAppendingString:@" Project"];
+                NSModalResponse resp = [panel runModal];
+                if (resp != NSModalResponseOK || !panel.URL) {
+                    [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"cancelled": @YES}];
+                    return;
+                }
+                dirURL = panel.URL;
+            }
+
+            NSError *err = nil;
+            if (![fm createDirectoryAtURL:dirURL withIntermediateDirectories:YES attributes:nil error:&err]) {
+                [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"error": err.localizedDescription ?: @"Could not create project folder"}];
+                return;
+            }
+            [fm createDirectoryAtURL:[dirURL URLByAppendingPathComponent:@"Samples" isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm createDirectoryAtURL:[dirURL URLByAppendingPathComponent:@"SynthLoops" isDirectory:YES] withIntermediateDirectories:YES attributes:nil error:nil];
+
+            NSURL *projectFileURL = (existingFile.length > 0)
+                ? [NSURL fileURLWithPath:existingFile]
+                : [dirURL URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.tekno", slug]];
+
+            if (![json writeToURL:projectFileURL atomically:YES encoding:NSUTF8StringEncoding error:&err]) {
+                [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"error": err.localizedDescription ?: @"Could not write .tekno file"}];
+                return;
+            }
+
+            NSInteger written = 0;
+            for (id entry in files) {
+                if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                NSString *relPath = entry[@"relPath"];
+                NSString *b64 = entry[@"b64"];
+                if (![self isSafeRelativePath:relPath] || ![b64 isKindOfClass:[NSString class]]) continue;
+                NSData *data = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+                if (!data) continue;
+                NSURL *dest = [dirURL URLByAppendingPathComponent:relPath];
+                [fm createDirectoryAtURL:[dest URLByDeletingLastPathComponent] withIntermediateDirectories:YES attributes:nil error:nil];
+                if ([data writeToURL:dest atomically:YES]) {
+                    written += 1;
+                }
+            }
+
+            NSString *folderBase = dirURL.lastPathComponent;
+            if ([folderBase hasSuffix:@" Project"]) {
+                folderBase = [folderBase substringToIndex:folderBase.length - 8];
+            }
+            [self replyToProjectRequest:reqId payload:@{
+                @"ok": @YES,
+                @"dirPath": dirURL.path,
+                @"filePath": projectFileURL.path,
+                @"name": folderBase.length > 0 ? folderBase : name,
+                @"fileCount": @(written),
+            }];
+            return;
+        }
+
+        if ([action isEqualToString:@"openProject"]) {
+            NSOpenPanel *panel = [NSOpenPanel openPanel];
+            panel.title = @"Open TEkno Project";
+            panel.message = @"Choose a .tekno file or a collected project folder.";
+            panel.directoryURL = [self defaultProjectsDirURL];
+            panel.canChooseFiles = YES;
+            panel.canChooseDirectories = YES;
+            panel.allowsMultipleSelection = NO;
+            NSModalResponse resp = [panel runModal];
+            if (resp != NSModalResponseOK || !panel.URL) {
+                [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"cancelled": @YES}];
+                return;
+            }
+
+            NSURL *selectedURL = panel.URL;
+            BOOL isDir = NO;
+            [fm fileExistsAtPath:selectedURL.path isDirectory:&isDir];
+
+            NSURL *dirURL = isDir ? selectedURL : [selectedURL URLByDeletingLastPathComponent];
+            NSURL *fileURL = nil;
+            if (isDir) {
+                NSArray<NSURL *> *items = [fm contentsOfDirectoryAtURL:selectedURL includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+                for (NSURL *u in items) {
+                    NSString *ext = u.pathExtension.lowercaseString;
+                    if ([ext isEqualToString:@"tekno"] || [u.lastPathComponent.lowercaseString hasSuffix:@".tekno.json"]) {
+                        fileURL = u;
+                        break;
+                    }
+                }
+                if (!fileURL) {
+                    [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"error": @"No .tekno project file found inside that folder"}];
+                    return;
+                }
+            } else {
+                fileURL = selectedURL;
+            }
+
+            NSError *err = nil;
+            NSString *projectJson = [NSString stringWithContentsOfURL:fileURL encoding:NSUTF8StringEncoding error:&err];
+            if (!projectJson) {
+                [self replyToProjectRequest:reqId payload:@{@"ok": @NO, @"error": err.localizedDescription ?: @"Could not read project file"}];
+                return;
+            }
+
+            NSMutableDictionary *filesOut = [NSMutableDictionary dictionary];
+            NSData *jsonData = [projectJson dataUsingEncoding:NSUTF8StringEncoding];
+            NSDictionary *parsed = jsonData ? [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:nil] : nil;
+            if ([parsed isKindOfClass:[NSDictionary class]]) {
+                NSArray *keys = @[@"samples", @"synthLoops"];
+                for (NSString *k in keys) {
+                    NSArray *arr = parsed[k];
+                    if (![arr isKindOfClass:[NSArray class]]) continue;
+                    for (id entry in arr) {
+                        if (![entry isKindOfClass:[NSDictionary class]]) continue;
+                        NSString *rel = entry[@"file"];
+                        if (![self isSafeRelativePath:rel]) continue;
+                        NSURL *assetURL = [dirURL URLByAppendingPathComponent:rel];
+                        NSData *assetData = [NSData dataWithContentsOfURL:assetURL];
+                        if (assetData) {
+                            filesOut[rel] = [assetData base64EncodedStringWithOptions:0];
+                        }
+                    }
+                }
+            }
+
+            BOOL collectedKind = isDir || filesOut.count > 0;
+            [self replyToProjectRequest:reqId payload:@{
+                @"ok": @YES,
+                @"kind": collectedKind ? @"collected" : @"standard",
+                @"dirPath": dirURL.path,
+                @"filePath": fileURL.path,
+                @"projectJson": projectJson,
+                @"files": filesOut,
+            }];
+            return;
+        }
+    });
+}
+
 #pragma mark - WKScriptMessageHandler
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if (![message.body isKindOfClass:[NSDictionary class]]) return;
     NSDictionary *body = (NSDictionary *)message.body;
+    if ([message.name isEqualToString:@"teknoProject"]) {
+        [self handleProjectMessage:body];
+        return;
+    }
     NSString *type = body[@"type"];
     if (![type isKindOfClass:[NSString class]]) return;
 

@@ -18,6 +18,7 @@ Zentrale Entwicklungsumgebung für den **TEkno Found-Sound Sequencer**, zukünft
 │   └── ableton-tekno/      # Ableton-Projekt & Original-Clips
 ├── samples/                # Verarbeitete Samples & Exporte
 │   └── inbox/              # Eingang für Rohaufnahmen (npm run process:inbox)
+├── projects/               # Gespeicherte .tekno-Projekte & „Collect All & Save“-Ordner (nicht in Git)
 ├── releases/               # Gepackte ZIP-Releases (nicht in Git)
 ├── docs/                   # Architektur-Notizen & Ideen
 └── scripts/                # Dev-Server, Inbox-, Build- & Packaging-Skripte
@@ -35,6 +36,7 @@ Die bisherigen Pfade bleiben über Symlinks bzw. den aktualisierten App-Launcher
 ## Features
 
 - **FS-16 Found-Sound Drum Sequencer** (`apps/sequencer/app.js`, `samples.js`, `midi.js`): 25 eingebettete 48-kHz-Samples (inkl. `B3 · Field Kit`), Pattern-Bank und Web MIDI.
+- **Projekt-Speicherung (`Save` & `Collect All & Save`)** (`apps/sequencer/project.js`, `native/touchbar-app/TEknoTouchBar.m`): Ableton-artiges Speichern in zwei Modi — Standard `.tekno`-Datei (`⌘S` / `⇧⌘S`) ohne doppelte Audiodateien oder **Collect All & Save** (`⌥⌘S`), das einen portablen `<Name> Project/`-Ordner mit kopierten `Samples/*.wav` und `SynthLoops/*.wav` anlegt (Standardordner `projects/` in der Desktop-App; im Browser per Ordner-Dialog oder `.tekno.zip`). Inkl. `NEW` (`⌘N`), `OPEN` (`⌘O`) und nativem `File`/`Edit`-Menü in `TEkno Sequencer.app`.
 - **Melodischer Synth-Sequencer** (`apps/sequencer/synth-seq.js`): Wiederholbare Piano-Roll-Patterns für **Simple Synth** und **Surge XT WASM** (`surge.js`).
 - **Frozen Synth Audio Loops** (`apps/sequencer/synth-loops.js`): `SAVE LOOP` rendert den aktuellen Synth-Sound offline als eingefrorenen Audio-Loop (IndexedDB, Wellenform, BPM-Sync, Mute/Delete/Reverse/Volume/WAV-Download).
 - **Ableton-Style Arrangement View & Track-Export** (`apps/sequencer/arrangement.js`): Mehr-Takt-Timeline (`16/32/64/128` Takte) für Drum-Patterns und Synth-Loops, Live-Aufnahme (`● REC TRACK`) und Offline-WAV-Export (`⬇ EXPORT WAV`).
@@ -78,6 +80,7 @@ Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-bu
 
 ## Changelog / Fertige Tasks
 
+- **Ableton-artige Projekt-Speicherung (`Save` & `Collect All & Save`)**: Obere Project-Leiste (`NEW`, `OPEN`, `SAVE`, `SAVE AS`, `COLLECT ALL & SAVE`) in `apps/sequencer/project.js` sowie natives `File`/`Edit`-Menü und Dateidialog-Bridge in `native/touchbar-app/TEknoTouchBar.m` (`~/Desktop/TEkno Sequencer.app`) eingebaut. Standard-Save speichert schlanke `.tekno`-Dateien; `Collect All & Save` legt einen eigenständigen Projektordner unter `projects/` mit allen genutzten `Samples/*.wav` und `SynthLoops/*.wav` an (Browser-Fallback: Ordner-Dialog oder unkomprimiertes `.tekno.zip`).
 - **README- & GitHub-Workflow automatisiert**: Feste Regel in `AGENTS.md` hinterlegt (jeder fertige Task wird in `README.md` dokumentiert und auf GitHub gepusht) und `README.md` vollständig aktualisiert.
 - **Arrangement View & Touch Bar repariert** (`15a23b5`): CSS-Kaskadenfehler bei Arrangement-Clips behoben (alle Takte sichtbar, inkl. `B3 · Field Kit`), native `WKContentView`-Touch-Bar-Responder, 685pt-Layout und ad-hoc Code-Signing korrigiert.
 - **8 Field-Samples, Sample Library Organizer & macOS Touch Bar App** (`476a53f`): `Schiedhaldenstrasse 9–15` & `Treppe 1` extrahiert und als Pattern `B3 · Field Kit` angelegt, `SAMPLE LIBRARY`-Verwaltung ergänzt und native Objective-C Desktop-App mit Touch Bar gebaut.

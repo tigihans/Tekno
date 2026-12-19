@@ -16,6 +16,9 @@
   const BUF = 1024;
   let pl = 0, pr = 0, offlineBusy = false;
   let octValEl = null;
+  let selEl = null;
+  const mixCtrls = {};
+  let pendingProjectState = null;
   const octListeners = new Set();
 
   const call = (n, r, a) => S.ccall(n, r, a.map((x) => (typeof x === 'string' ? 'string' : 'number')), a);
@@ -64,6 +67,7 @@
         outR.set(new Float32Array(heap.buffer, pr, BUF));
       };
       node.connect(outGain);
+      if (pendingProjectState) applyLoadedProjectState(pendingProjectState);
       status.textContent = `ready \u00b7 ${n} presets`;
     })();
     return loading;
@@ -89,6 +93,7 @@
     };
     const pre = sec('PRESET');
     const sel = document.createElement('select'); sel.className = 'surge-select';
+    selEl = sel;
     for (let i = 0; i < n; i++) { const o = document.createElement('option'); o.value = i; o.textContent = call('surge_patch_name', 'string', [i]); sel.appendChild(o); }
     sel.addEventListener('change', () => { call('surge_all_off', null, []); call('surge_load_patch', null, [Number(sel.value)]); syncKnobs(); });
     pre.appendChild(sel);
@@ -104,6 +109,7 @@
       const r = document.createElement('div'); r.className = 'synth-row';
       r.innerHTML = `<label>${l} <span>${st[k]}%</span></label><input type="range" min="0" max="100" value="${st[k]}">`;
       const i = r.querySelector('input'), s = r.querySelector('span');
+      mixCtrls[k] = { inp: i, span: s, fn };
       i.oninput = () => { st[k] = Number(i.value); s.textContent = st[k] + '%'; fn(st[k]); };
       mix.appendChild(r);
     });
@@ -117,7 +123,7 @@
         r.innerHTML = `<label>${label}</label><input type="range" min="0" max="1000" value="500">`;
         const inp = r.querySelector('input');
         inp.oninput = () => call('surge_set_param01', null, [idx, Number(inp.value) / 1000]);
-        s.appendChild(r); knobEls.push({ idx, inp });
+        s.appendChild(r); knobEls.push({ name, idx, inp });
       });
     });
     const init = [...sel.options].findIndex((o) => /Bass 1$/.test(o.textContent));
@@ -239,6 +245,89 @@
 
     return { buffer: loopBuf, bpm: window.__tekno.getBpm(), steps: length };
   }
+
+  function applyLoadedProjectState(saved) {
+    if (!saved || typeof saved !== 'object') return;
+    if (Number.isFinite(saved.octave)) {
+      st.octave = Math.max(0, Math.min(7, Math.round(saved.octave)));
+      if (octValEl) octValEl.textContent = st.octave;
+      octListeners.forEach((fn) => fn(st.octave));
+    }
+    ['vol', 'dly', 'rev'].forEach((k) => {
+      if (Number.isFinite(saved[k])) {
+        st[k] = Math.max(0, Math.min(100, Math.round(saved[k])));
+        if (mixCtrls[k]) {
+          mixCtrls[k].inp.value = String(st[k]);
+          mixCtrls[k].span.textContent = st[k] + '%';
+          if (outGain && dlySend && revSend) mixCtrls[k].fn(st[k]);
+        }
+      }
+    });
+    if (S && selEl) {
+      let targetIdx = -1;
+      if (saved.presetName) {
+        targetIdx = [...selEl.options].findIndex((o) => o.textContent === saved.presetName);
+      }
+      if (targetIdx < 0 && Number.isInteger(saved.presetIndex) && saved.presetIndex >= 0 && saved.presetIndex < selEl.options.length) {
+        targetIdx = saved.presetIndex;
+      }
+      if (targetIdx >= 0) {
+        selEl.value = String(targetIdx);
+        call('surge_all_off', null, []);
+        call('surge_load_patch', null, [targetIdx]);
+      }
+      if (saved.params && typeof saved.params === 'object') {
+        knobEls.forEach(({ name, idx }) => {
+          if (Number.isFinite(saved.params[name])) {
+            call('surge_set_param01', null, [idx, Math.max(0, Math.min(1, saved.params[name]))]);
+          }
+        });
+      }
+      syncKnobs();
+    }
+  }
+
+  window.__surgeProject = {
+    getState: () => {
+      if (!S || !selEl) {
+        return {
+          loaded: false,
+          presetIndex: pendingProjectState ? pendingProjectState.presetIndex : null,
+          presetName: pendingProjectState ? pendingProjectState.presetName : null,
+          octave: st.octave,
+          vol: st.vol,
+          dly: st.dly,
+          rev: st.rev,
+          params: pendingProjectState && pendingProjectState.params ? { ...pendingProjectState.params } : {},
+        };
+      }
+      const idx = Number(selEl.value);
+      const opt = selEl.options[idx];
+      const params = {};
+      knobEls.forEach(({ name, idx: pIdx }) => {
+        params[name] = call('surge_get_param01', 'number', [pIdx]);
+      });
+      return {
+        loaded: true,
+        presetIndex: idx,
+        presetName: opt ? opt.textContent : '',
+        octave: st.octave,
+        vol: st.vol,
+        dly: st.dly,
+        rev: st.rev,
+        params,
+      };
+    },
+    applyState: (saved) => {
+      if (!saved) {
+        pendingProjectState = null;
+        applyLoadedProjectState({ octave: 3, vol: 80, dly: 25, rev: 25 });
+        return;
+      }
+      pendingProjectState = JSON.parse(JSON.stringify(saved));
+      applyLoadedProjectState(pendingProjectState);
+    },
+  };
 
   window.__surgeSeq = {
     isReady: () => Boolean(S),

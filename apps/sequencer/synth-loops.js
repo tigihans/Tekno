@@ -5,8 +5,26 @@
 
   const DB_NAME = 'tekno_synth_loops_v1';
   const STORE_NAME = 'loops';
+  const ACTIVE_IDS_KEY = 'tekno_active_loops_v1';
   const listEl = document.getElementById('synthLoopsList');
   const countEl = document.getElementById('synthLoopsCount');
+
+  function saveActiveLoopIds() {
+    try {
+      localStorage.setItem(ACTIVE_IDS_KEY, JSON.stringify(loops.map((l) => l.id)));
+    } catch (_) {}
+  }
+
+  function loadActiveLoopIds() {
+    try {
+      const raw = localStorage.getItem(ACTIVE_IDS_KEY);
+      if (raw === null) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   const loops = [];
   const busMap = new Map();       // id -> { gain, dlySend, revSend, ctx }
@@ -310,6 +328,7 @@
         const idx = loops.findIndex((l) => l.id === loop.id);
         if (idx >= 0) loops.splice(idx, 1);
         dbDelete(loop.id);
+        saveActiveLoopIds();
         renderLoops();
         notifyChange();
       });
@@ -409,6 +428,7 @@
     };
     loops.push(loop);
     dbPut(serializeLoop(loop));
+    saveActiveLoopIds();
     renderLoops();
     notifyChange();
     if (tekno.setStatus) {
@@ -456,8 +476,15 @@
 
   dbLoadAll().then((rows) => {
     if (!rows.length) return;
-    rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    rows.forEach((r) => {
+    const activeIds = loadActiveLoopIds();
+    let orderedRows = rows;
+    if (activeIds !== null) {
+      const byId = new Map(rows.map((r) => [r && r.id, r]));
+      orderedRows = activeIds.map((id) => byId.get(id)).filter(Boolean);
+    } else {
+      orderedRows = rows.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    }
+    orderedRows.forEach((r) => {
       if (!r || !r.left || !r.sampleRate) return;
       loops.push({
         id: r.id,
@@ -536,6 +563,112 @@
     }
   }
 
+  function stopAllPreview() {
+    previewSrcMap.forEach((src) => {
+      try { src.stop(); } catch (_) {}
+    });
+    previewSrcMap.clear();
+  }
+
+  function resetInMemoryLoops() {
+    stopAll();
+    stopAllPreview();
+    loops.length = 0;
+    busMap.clear();
+    playheadEls.clear();
+  }
+
+  function normalizeLoopObj(r) {
+    return {
+      id: r.id || ('loop_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+      name: (r.name || 'Synth Loop').trim().slice(0, 24),
+      source: r.source === 'surge' ? 'surge' : 'simple',
+      steps: [8, 16, 32].includes(r.steps) ? r.steps : 16,
+      bpm: Number.isFinite(r.bpm) ? r.bpm : 132,
+      sampleRate: Number.isFinite(r.sampleRate) ? r.sampleRate : 48000,
+      left: r.left instanceof Float32Array ? r.left : new Float32Array(r.left),
+      right: r.right instanceof Float32Array ? r.right : new Float32Array(r.right || r.left),
+      buffer: null,
+      bufferCtx: null,
+      vol: Number.isFinite(r.vol) ? r.vol : 0.9,
+      mute: Boolean(r.mute),
+      delayOn: Boolean(r.delayOn),
+      revOn: Boolean(r.revOn),
+      createdAt: r.createdAt || Date.now(),
+    };
+  }
+
+  function exportMeta() {
+    return loops.map((l) => ({
+      id: l.id,
+      name: l.name,
+      source: l.source,
+      steps: l.steps,
+      bpm: l.bpm,
+      sampleRate: l.sampleRate,
+      vol: l.vol,
+      mute: l.mute,
+      delayOn: l.delayOn,
+      revOn: l.revOn,
+      createdAt: l.createdAt,
+    }));
+  }
+
+  async function setLoops(newLoopObjects) {
+    resetInMemoryLoops();
+    const list = Array.isArray(newLoopObjects) ? newLoopObjects : [];
+    for (const raw of list) {
+      if (!raw || !raw.left || !raw.sampleRate) continue;
+      const loop = normalizeLoopObj(raw);
+      loops.push(loop);
+      await dbPut(serializeLoop(loop));
+    }
+    saveActiveLoopIds();
+    renderLoops();
+    notifyChange();
+  }
+
+  async function loadStandardLoops(metaList) {
+    resetInMemoryLoops();
+    const metas = Array.isArray(metaList) ? metaList : [];
+    if (!metas.length) {
+      saveActiveLoopIds();
+      renderLoops();
+      notifyChange();
+      return { loaded: 0, missing: 0 };
+    }
+    const rows = await dbLoadAll();
+    const byId = new Map(rows.map((r) => [r && r.id, r]));
+    let missing = 0;
+    for (const m of metas) {
+      if (!m || !m.id) continue;
+      const row = byId.get(m.id);
+      if (!row || !row.left || !row.sampleRate) {
+        missing += 1;
+        continue;
+      }
+      loops.push(normalizeLoopObj({
+        ...row,
+        name: m.name ?? row.name,
+        vol: m.vol ?? row.vol,
+        mute: m.mute ?? row.mute,
+        delayOn: m.delayOn ?? row.delayOn,
+        revOn: m.revOn ?? row.revOn,
+      }));
+    }
+    saveActiveLoopIds();
+    renderLoops();
+    notifyChange();
+    return { loaded: loops.length, missing };
+  }
+
+  function clearActiveLoops() {
+    resetInMemoryLoops();
+    saveActiveLoopIds();
+    renderLoops();
+    notifyChange();
+  }
+
   window.__synthLoops = {
     addLoop,
     nextName,
@@ -546,5 +679,9 @@
     stopLoop,
     stopAll,
     scheduleLoopClipOffline,
+    exportMeta,
+    setLoops,
+    loadStandardLoops,
+    clearActiveLoops,
   };
 })();

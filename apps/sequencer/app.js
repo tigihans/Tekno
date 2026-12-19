@@ -4,6 +4,8 @@
 
 (() => {
   const KIT = window.FOUND_SOUND_KIT || [];
+  const BUILTIN_KIT_IDS = new Set(KIT.map((t) => t.id));
+  const BUILTIN_KIT_B64 = Object.fromEntries(KIT.map((t) => [t.id, t.b64]));
   const STORAGE_KEY = 'tekno_fs16_state_v1';
 
   // Velocity mapping: 0=off, 1=ghost, 2=normal, 3=accent
@@ -823,11 +825,16 @@
   pageBBtn.addEventListener('click', () => { state.page = 1; syncLenPageUI(); });
 
   // Master FX Sliders
+  const fxSyncFns = [];
   function bindFx(id, key, fmt) {
     const el = document.getElementById(id);
     const lbl = document.getElementById(id + 'Val');
     el.value = state.fx[key];
     lbl.textContent = fmt(state.fx[key]);
+    fxSyncFns.push(() => {
+      el.value = state.fx[key];
+      lbl.textContent = fmt(state.fx[key]);
+    });
     el.addEventListener('input', () => {
       state.fx[key] = Number(el.value);
       lbl.textContent = fmt(state.fx[key]);
@@ -1151,7 +1158,7 @@
       } else {
         togglePlay();
       }
-    } else if (['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx < state.bank.length) {
         state.activeBank = idx;
@@ -1481,22 +1488,11 @@
     synthOctaveListeners.forEach((fn) => fn(synthState.octave));
   }
 
-  function initSynthUI() {
-    const rack = document.getElementById('synthRack');
-    if (!rack) return;
-    const toggle = document.getElementById('synthToggle');
-    const body = document.getElementById('synthBody');
-    toggle.addEventListener('click', () => {
-      const open = body.hidden;
-      body.hidden = !open;
-      if (open && window.__surgePanelClose) window.__surgePanelClose();
-      window.__webSynthClose = () => { body.hidden = true; rack.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); };
-      rack.classList.toggle('open', open);
-      toggle.setAttribute('aria-expanded', String(open));
-    });
-
-    // Build sections
+  function renderSynthGrid() {
     const grid = document.getElementById('synthGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    synthOctValEl = null;
     SYNTH_SECTIONS.forEach(([title, ctrls]) => {
       const sec = document.createElement('div');
       sec.className = 'synth-sec';
@@ -1538,6 +1534,55 @@
       });
       grid.appendChild(sec);
     });
+  }
+
+  function syncAllUIFromState() {
+    bpmInput.value = state.bpm;
+    swingSlider.value = state.swing;
+    swingVal.textContent = `${state.swing}%`;
+    fxSyncFns.forEach((fn) => fn());
+    applyMasterFx();
+    syncLenPageUI();
+    renderBank();
+    renderSequencer();
+    renderSynthGrid();
+    pushTouchBarState();
+    bpmListeners.forEach((fn) => fn(state.bpm));
+    synthOctaveListeners.forEach((fn) => fn(synthState.octave));
+  }
+
+  function ensureTrackDefaultsForKit() {
+    KIT.forEach((t) => {
+      if (!state.tracks[t.id]) {
+        state.tracks[t.id] = {
+          vol: t.vol,
+          pitch: t.pitch,
+          decay: 100,
+          mute: false,
+          solo: false,
+          delayOn: t.delay > 0.14,
+          revOn: t.rev > 0.18,
+        };
+      }
+    });
+  }
+
+  function initSynthUI() {
+    const rack = document.getElementById('synthRack');
+    if (!rack) return;
+    const toggle = document.getElementById('synthToggle');
+    const body = document.getElementById('synthBody');
+    toggle.addEventListener('click', () => {
+      const open = body.hidden;
+      body.hidden = !open;
+      if (open && window.__surgePanelClose) window.__surgePanelClose();
+      window.__webSynthClose = () => { body.hidden = true; rack.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false'); };
+      rack.classList.toggle('open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+
+    // Build sections
+    renderSynthGrid();
 
     // Keyboard
     const kbd = document.getElementById('synthKbd');
@@ -1660,6 +1705,144 @@
       getOctave: () => synthState.octave,
       setOctave: setSynthOctave,
       onOctaveChange: (fn) => synthOctaveListeners.add(fn),
+    },
+    project: {
+      getState: () => JSON.parse(JSON.stringify({
+        sequencer: state,
+        sampleOrg,
+        simpleSynth: synthState,
+      })),
+      getKitItems: () => KIT,
+      getUsedSampleIds: () => {
+        const used = new Set();
+        KIT.forEach((t) => {
+          if (isSampleInKit(t.id)) used.add(t.id);
+        });
+        state.bank.forEach((pat) => {
+          if (!pat || !pat.grid) return;
+          KIT.forEach((t) => {
+            const row = pat.grid[t.id];
+            if (Array.isArray(row) && row.some((v) => v > 0)) used.add(t.id);
+          });
+        });
+        return KIT.filter((t) => used.has(t.id)).map((t) => t.id);
+      },
+      loadCollectedSample: async (meta, b64Wav) => {
+        if (!meta || !meta.id || !b64Wav) return;
+        let item = KIT.find((t) => t.id === meta.id);
+        if (!item) {
+          item = {
+            id: meta.id,
+            midi: Number.isFinite(meta.midi) ? meta.midi : 60,
+            label: meta.label || meta.id,
+            group: meta.group || 'perc',
+            choke: Number.isFinite(meta.choke) ? meta.choke : 0,
+            vol: Number.isFinite(meta.vol) ? meta.vol : 0.85,
+            pitch: Number.isFinite(meta.pitch) ? meta.pitch : 0,
+            delay: Number.isFinite(meta.delay) ? meta.delay : 0,
+            rev: Number.isFinite(meta.rev) ? meta.rev : 0.1,
+            b64: b64Wav,
+          };
+          KIT.push(item);
+        } else {
+          item.b64 = b64Wav;
+          if (meta.label) item.label = meta.label;
+          if (meta.group) item.group = meta.group;
+        }
+        ensureTrackDefaultsForKit();
+        if (audioCtx) {
+          try {
+            const ab = base64ToArrayBuffer(b64Wav);
+            buffers[item.id] = await audioCtx.decodeAudioData(ab);
+          } catch (_) {}
+        }
+      },
+      applyState: ({ sequencer, sampleOrg: nextOrg, simpleSynth } = {}) => {
+        stopPlay();
+        if (sequencer && typeof sequencer === 'object') {
+          if (Number.isFinite(sequencer.bpm)) state.bpm = Math.max(80, Math.min(180, Math.round(sequencer.bpm)));
+          if (Number.isFinite(sequencer.swing)) state.swing = Math.max(0, Math.min(45, Math.round(sequencer.swing)));
+          state.stepsLen = sequencer.stepsLen === 16 ? 16 : 32;
+          state.page = state.stepsLen === 32 && sequencer.page === 1 ? 1 : 0;
+          if (sequencer.fx && typeof sequencer.fx === 'object') {
+            Object.assign(state.fx, sequencer.fx);
+          }
+          ensureTrackDefaultsForKit();
+          if (sequencer.tracks && typeof sequencer.tracks === 'object') {
+            for (const id of Object.keys(state.tracks)) {
+              if (sequencer.tracks[id] && typeof sequencer.tracks[id] === 'object') {
+                Object.assign(state.tracks[id], sequencer.tracks[id]);
+              }
+            }
+          }
+          if (Array.isArray(sequencer.bank) && sequencer.bank.length > 0) {
+            state.bank = sequencer.bank.map((pat, i) => ({
+              name: (pat && pat.name) || `P${i + 1}`,
+              grid: ensureGridTracks(pat && pat.grid),
+            }));
+          }
+          state.activeBank = Math.max(0, Math.min(state.bank.length - 1, Number(sequencer.activeBank) || 0));
+        }
+        if (nextOrg && typeof nextOrg === 'object') {
+          sampleOrg = {
+            hidden: nextOrg.hidden && typeof nextOrg.hidden === 'object' ? { ...nextOrg.hidden } : {},
+            deleted: nextOrg.deleted && typeof nextOrg.deleted === 'object' ? { ...nextOrg.deleted } : {},
+            groups: nextOrg.groups && typeof nextOrg.groups === 'object' ? { ...nextOrg.groups } : {},
+          };
+        }
+        if (simpleSynth && typeof simpleSynth === 'object') {
+          Object.assign(synthState, SYNTH_DEFAULT, simpleSynth);
+        }
+        saveState();
+        saveSampleOrg();
+        saveSynth();
+        syncAllUIFromState();
+        notifyOrgChanged();
+      },
+      resetToNew: async () => {
+        stopPlay();
+        for (let i = KIT.length - 1; i >= 0; i--) {
+          if (!BUILTIN_KIT_IDS.has(KIT[i].id)) {
+            delete buffers[KIT[i].id];
+            delete state.tracks[KIT[i].id];
+            KIT.splice(i, 1);
+          } else {
+            const origB64 = BUILTIN_KIT_B64[KIT[i].id];
+            if (KIT[i].b64 !== origB64) {
+              KIT[i].b64 = origB64;
+              if (audioCtx) {
+                try {
+                  buffers[KIT[i].id] = await audioCtx.decodeAudioData(base64ToArrayBuffer(origB64));
+                } catch (_) {}
+              }
+            }
+          }
+        }
+        state.bpm = 132;
+        state.swing = 8;
+        state.stepsLen = 32;
+        state.page = 0;
+        state.activeBank = 0;
+        state.fx = { filter: 96, res: 15, drive: 18, delay: 34, reverb: 28, master: 85 };
+        state.tracks = {};
+        ensureTrackDefaultsForKit();
+        state.bank = [
+          makePattern('A1 · Pattern 1', {}),
+          makePattern('A2 · Pattern 2', {}),
+          makePattern('A3 · Pattern 3', {}),
+          makePattern('A4 · Pattern 4', {}),
+          makePattern('B1 · Blank', {}),
+          makePattern('B2 · Blank', {}),
+          makePattern('B3 · Blank', {}),
+        ];
+        sampleOrg = { hidden: {}, deleted: {}, groups: {} };
+        Object.assign(synthState, SYNTH_DEFAULT);
+        saveState();
+        saveSampleOrg();
+        saveSynth();
+        syncAllUIFromState();
+        notifyOrgChanged();
+      },
     },
   };
 
