@@ -13,6 +13,7 @@
   let node = null;
   const st = { dly: 25, rev: 25, vol: 80, octave: 3 };
   let dlySend = null, revSend = null, outGain = null;
+  let externalTarget = null;
   const BUF = 1024;
   let pl = 0, pr = 0, offlineBusy = false;
   let octValEl = null;
@@ -22,6 +23,19 @@
   const octListeners = new Set();
 
   const call = (n, r, a) => S.ccall(n, r, a.map((x) => (typeof x === 'string' ? 'string' : 'number')), a);
+
+  function applyOutputRouting() {
+    if (!outGain || !dlySend || !revSend) return;
+    try { outGain.disconnect(); } catch (_) {}
+    try { dlySend.disconnect(); } catch (_) {}
+    try { revSend.disconnect(); } catch (_) {}
+    const dstDry = externalTarget ? externalTarget.drive : window.__tekno.drive();
+    const dstDly = externalTarget ? externalTarget.delay : window.__tekno.delay();
+    const dstRev = externalTarget ? externalTarget.reverb : window.__tekno.reverb();
+    outGain.connect(dstDry);
+    outGain.connect(dlySend); dlySend.connect(dstDly);
+    outGain.connect(revSend); revSend.connect(dstRev);
+  }
 
   function loadScript() {
     return new Promise((res, rej) => {
@@ -46,9 +60,7 @@
       outGain = ctx.createGain(); outGain.gain.value = st.vol / 100;
       dlySend = ctx.createGain(); dlySend.gain.value = st.dly / 100;
       revSend = ctx.createGain(); revSend.gain.value = st.rev / 100;
-      outGain.connect(window.__tekno.drive());
-      outGain.connect(dlySend); dlySend.connect(window.__tekno.delay());
-      outGain.connect(revSend); revSend.connect(window.__tekno.reverb());
+      applyOutputRouting();
 
       pl = call('surge_alloc', 'number', [BUF]);
       pr = call('surge_alloc', 'number', [BUF]);
@@ -333,6 +345,11 @@
     isReady: () => Boolean(S),
     ensureBoot: () => boot(),
     renderLoopOffline,
+    setOutputTarget: (target) => {
+      externalTarget = target || null;
+      if (outGain && dlySend && revSend) applyOutputRouting();
+    },
+    getMix: () => ({ vol: st.vol, dly: st.dly, rev: st.rev }),
     noteOn: (key, vel) => { if (S) call('surge_note_on', null, [key, Math.max(1, Math.min(127, vel))]); },
     noteOff: (key) => { if (S) call('surge_note_off', null, [key]); },
     allOff: () => { if (S) call('surge_all_off', null, []); },

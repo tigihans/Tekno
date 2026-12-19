@@ -1156,6 +1156,55 @@ input[type="range"]::-webkit-slider-thumb:hover {
 .pat-c5 { border-color: #ff66a3; background: rgba(255, 102, 163, 0.28); }
 .pat-c6 { border-color: #38d9f5; background: rgba(56, 217, 245, 0.28); }
 
+.arr-btn-quicksave,
+.arr-quick-trigger {
+  border-color: var(--perc);
+  color: var(--perc);
+}
+
+.arr-btn-quicksave:hover,
+.arr-quick-trigger:hover {
+  background: rgba(242, 169, 59, 0.16);
+  border-color: var(--perc);
+  color: var(--ink);
+}
+
+.arr-pal-sep {
+  margin-left: 0.4rem;
+  padding-left: 0.45rem;
+  border-left: 1px solid var(--border-hi);
+}
+
+.arr-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+}
+
+.arr-snap-chip {
+  padding-right: 1.25rem;
+}
+
+.arr-chip-del {
+  appearance: none;
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+}
+
+.arr-chip-del:hover {
+  color: var(--kick);
+}
+
 .arr-scroll {
   overflow-x: auto;
   border: 1px solid var(--border);
@@ -1165,7 +1214,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .arr-grid {
   display: grid;
-  grid-template-columns: 180px repeat(var(--arr-bars, 32), 30px);
+  grid-template-columns: 268px repeat(var(--arr-bars, 32), 30px);
   row-gap: 2px;
   column-gap: 1px;
   width: max-content;
@@ -1179,12 +1228,66 @@ input[type="range"]::-webkit-slider-thumb:hover {
   z-index: 3;
   background: var(--panel);
   border-right: 1px solid var(--border-hi);
-  padding: 0.22rem 0.45rem;
+  padding: 0.28rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0.22rem;
+  min-height: 52px;
+}
+
+.arr-track-head.arr-lane-muted {
+  opacity: 0.48;
+}
+
+.arr-head-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
-  min-height: 28px;
+}
+
+.arr-lane-ctrls {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.22rem;
+  align-items: center;
+}
+
+.arr-mini-ctrl {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.arr-mini-ctrl input[type="range"] {
+  width: 100%;
+  height: 10px;
+  margin: 0;
+  accent-color: var(--perc);
+}
+
+.arr-mini-ctrl span {
+  font-family: var(--mono);
+  font-size: 0.48rem;
+  line-height: 1;
+  color: var(--muted);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.arr-flt-btn {
+  width: 24px;
+  font-size: 0.54rem;
+}
+
+.arr-flt-btn.hp-on {
+  background: rgba(62, 200, 232, 0.22);
+  border-color: var(--hat);
+  color: var(--hat);
 }
 
 .arr-corner {
@@ -1193,6 +1296,12 @@ input[type="range"]::-webkit-slider-thumb:hover {
   letter-spacing: 0.1em;
   color: var(--muted);
   z-index: 4;
+  min-height: 22px;
+  height: 22px;
+  padding: 0 0.45rem;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
 }
 
 .arr-track-title {
@@ -1200,7 +1309,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   align-items: center;
   gap: 0.35rem;
   font-family: var(--mono);
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   color: var(--ink);
   min-width: 0;
   overflow: hidden;
@@ -1208,9 +1317,22 @@ input[type="range"]::-webkit-slider-thumb:hover {
   text-overflow: ellipsis;
 }
 
+.arr-track-title.clickable {
+  cursor: pointer;
+}
+
+.arr-track-title.clickable:hover {
+  color: var(--perc);
+}
+
+.arr-hint-head {
+  min-height: 26px;
+  padding: 0.15rem 0.45rem;
+}
+
 .arr-track-sub {
   font-family: var(--mono);
-  font-size: 0.56rem;
+  font-size: 0.54rem;
   color: var(--muted);
 }
 
@@ -1227,6 +1349,7 @@ input[type="range"]::-webkit-slider-thumb:hover {
   font-size: 0.58rem;
   text-align: center;
   height: 22px;
+  min-height: 22px;
   cursor: pointer;
   padding: 0;
 }
@@ -1243,7 +1366,8 @@ input[type="range"]::-webkit-slider-thumb:hover {
 }
 
 .arr-cell {
-  height: 28px;
+  min-height: 52px;
+  height: 100%;
   background: var(--panel);
   border: 1px solid rgba(255, 255, 255, 0.04);
   cursor: pointer;

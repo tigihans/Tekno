@@ -508,15 +508,19 @@
     notifyChange();
   });
 
-  function triggerLoopAt(loop, time, bpm) {
+  function triggerLoopAt(loop, time, bpm, customDest = null) {
     const ctx = tekno.ctx();
     if (!ctx) return;
     stopLoopSource(loop.id, time);
-    const bus = ensureLoopBus(loop, ctx);
     const src = ctx.createBufferSource();
     src.buffer = getLoopBuffer(loop, ctx);
     src.playbackRate.value = (bpm || tekno.getBpm()) / loop.bpm;
-    src.connect(bus.gain);
+    if (customDest) {
+      src.connect(customDest);
+    } else {
+      const bus = ensureLoopBus(loop, ctx);
+      src.connect(bus.gain);
+    }
     src.onended = () => {
       if (activeSrcMap.get(loop.id) === src) activeSrcMap.delete(loop.id);
     };
@@ -532,31 +536,36 @@
     loops.forEach((loop) => stopLoopSource(loop.id));
   }
 
-  function scheduleLoopClipOffline(loop, offCtx, nodes, startTime, targetBpm, maxDurSec = null) {
+  function scheduleLoopClipOffline(loop, offCtx, nodes, startTime, targetBpm, maxDurSec = null, customDest = null) {
     const buf = offCtx.createBuffer(2, loop.left.length, loop.sampleRate);
     buf.getChannelData(0).set(loop.left);
     buf.getChannelData(1).set(loop.right);
 
-    const gain = offCtx.createGain();
-    gain.gain.value = loop.vol;
-    gain.connect(nodes.drive);
-    if (loop.delayOn) {
-      const dg = offCtx.createGain();
-      dg.gain.value = 0.34;
-      gain.connect(dg);
-      dg.connect(nodes.delay);
-    }
-    if (loop.revOn) {
-      const rg = offCtx.createGain();
-      rg.gain.value = 0.28;
-      gain.connect(rg);
-      rg.connect(nodes.reverb);
-    }
-
     const src = offCtx.createBufferSource();
     src.buffer = buf;
     src.playbackRate.value = targetBpm / loop.bpm;
-    src.connect(gain);
+
+    if (customDest) {
+      src.connect(customDest);
+    } else {
+      const gain = offCtx.createGain();
+      gain.gain.value = loop.vol;
+      gain.connect(nodes.drive);
+      if (loop.delayOn) {
+        const dg = offCtx.createGain();
+        dg.gain.value = 0.34;
+        gain.connect(dg);
+        dg.connect(nodes.delay);
+      }
+      if (loop.revOn) {
+        const rg = offCtx.createGain();
+        rg.gain.value = 0.28;
+        gain.connect(rg);
+        rg.connect(nodes.reverb);
+      }
+      src.connect(gain);
+    }
+
     src.start(startTime);
     if (Number.isFinite(maxDurSec) && maxDurSec > 0) {
       src.stop(startTime + maxDurSec);

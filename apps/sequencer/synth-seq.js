@@ -346,9 +346,9 @@
       backend.stopAll();
     });
 
-    tekno.onPlayhead((stepIdx) => {
+    function setPlayhead(stepIdx) {
       root.querySelectorAll('.playhead').forEach((el) => el.classList.remove('playhead'));
-      if (stepIdx === null || !seq.enabled) return;
+      if (stepIdx === null || stepIdx === undefined) return;
       const s = stepIdx % seq.length;
       const pageOffset = seq.length === 32 ? seq.page * 16 : 0;
       const cols = seq.length === 8 ? 8 : 16;
@@ -357,6 +357,23 @@
       const r = rulerEl.querySelector(`.sseq-rnum[data-col="${col}"]`);
       if (r) r.classList.add('playhead');
       gridEl.querySelectorAll(`.sseq-cell[data-col="${col}"]`).forEach((c) => c.classList.add('playhead'));
+    }
+
+    function triggerArrStep(stepIdx, time, stepDur, customDest = null) {
+      const s = stepIdx % seq.length;
+      const gateSec = stepDur * (seq.gate / 100);
+      for (let semi = 0; semi < NUM_ROWS; semi++) {
+        const v = seq.grid[semi][s];
+        if (v > 0) backend.playStep(semi, time, gateSec, v, customDest);
+      }
+    }
+
+    tekno.onPlayhead((stepIdx) => {
+      if (stepIdx === null || !seq.enabled) {
+        setPlayhead(null);
+        return;
+      }
+      setPlayhead(stepIdx);
     });
 
     syncControlsUI();
@@ -366,6 +383,9 @@
       state: seq,
       renderGrid,
       saveFrozenLoop,
+      triggerArrStep,
+      stopAll: () => backend.stopAll(),
+      setPlayhead,
       syncFromState: () => {
         backend.stopAll();
         syncControlsUI();
@@ -378,6 +398,22 @@
 
   window.__synthSeq = {
     getState: () => JSON.parse(JSON.stringify(allState)),
+    getSeq: (id) => allState[id] || null,
+    hasNotes: (id) => Boolean(allState[id] && hasAnyNote(allState[id])),
+    isAudible: (id) => Boolean(allState[id] && allState[id].enabled && hasAnyNote(allState[id])),
+    triggerStep: (id, stepIdx, time, stepDur, customDest = null) => {
+      if (instances[id]) instances[id].triggerArrStep(stepIdx, time, stepDur, customDest);
+    },
+    stopAll: (id) => {
+      if (id) {
+        if (instances[id]) instances[id].stopAll();
+      } else {
+        Object.values(instances).forEach((inst) => inst.stopAll());
+      }
+    },
+    setPlayhead: (id, stepIdx) => {
+      if (instances[id]) instances[id].setPlayhead(stepIdx);
+    },
     applyState: (raw) => {
       Object.assign(allState.simple, normalizeSeqState(raw && raw.simple));
       Object.assign(allState.surge, normalizeSeqState(raw && raw.surge));
@@ -397,8 +433,8 @@
         setOctave: (oct) => tekno.synth.setOctave(oct),
         onOctaveChange: (fn) => tekno.synth.onOctaveChange(fn),
         audition: (semi) => tekno.synth.audition(semi),
-        playStep: (semi, time, gateSec, v) => {
-          tekno.synth.playScheduled(semi, time, gateSec, v === 2 ? 1.15 : 0.85);
+        playStep: (semi, time, gateSec, v, customDest = null) => {
+          tekno.synth.playScheduled(semi, time, gateSec, v === 2 ? 1.15 : 0.85, customDest);
         },
         stopAll: () => tekno.synth.stopAll(),
         renderLoopOffline: (opts) => tekno.synth.renderLoopOffline(opts),

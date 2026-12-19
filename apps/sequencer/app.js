@@ -330,7 +330,7 @@
     const ts = state.tracks[kitItem.id];
 
     // Choke group handling (live only)
-    if (!nodes && kitItem.choke > 0) {
+    if (ctx === audioCtx && kitItem.choke > 0) {
       const prev = activeChoke[kitItem.choke] || [];
       prev.forEach(({ src, gain }) => {
         try {
@@ -383,7 +383,7 @@
     if (stopAt !== null) {
       src.stop(stopAt);
     }
-    if (!nodes && kitItem.choke > 0) {
+    if (ctx === audioCtx && kitItem.choke > 0) {
       activeChoke[kitItem.choke].push({ src, gain: g });
     }
   }
@@ -406,20 +406,26 @@
     return stepIdx % 2 === 0 ? base * (1 + swingAmt) : base * (1 - swingAmt);
   }
 
-  function triggerDrumPatternStep(patIdx, stepIdx, time, ctx = audioCtx, nodes = null) {
-    const bankPat = state.bank[patIdx];
-    if (!bankPat) return;
-    const pat = bankPat.grid;
+  function triggerDrumGridStep(grid, stepIdx, time, ctx = audioCtx, nodes = null, opts = {}) {
+    if (!grid) return;
     KIT.forEach((kitItem) => {
-      const v = (pat[kitItem.id] && pat[kitItem.id][stepIdx]) || 0;
-      if (v > 0 && isTrackAudible(kitItem.id)) {
+      const v = (grid[kitItem.id] && grid[kitItem.id][stepIdx]) || 0;
+      if (v <= 0) return;
+      const audible = opts && opts.ignoreMute ? Boolean(buffers[kitItem.id]) : isTrackAudible(kitItem.id);
+      if (audible) {
         triggerTrack(kitItem, time, v, ctx, nodes);
-        if (!nodes && ctx === audioCtx) {
+        if (ctx === audioCtx && opts.flash !== false) {
           const delayMs = Math.max(0, (time - audioCtx.currentTime) * 1000);
           setTimeout(() => flashPad(kitItem.id), delayMs);
         }
       }
     });
+  }
+
+  function triggerDrumPatternStep(patIdx, stepIdx, time, ctx = audioCtx, nodes = null, opts = {}) {
+    const bankPat = state.bank[patIdx];
+    if (!bankPat) return;
+    triggerDrumGridStep(bankPat.grid, stepIdx, time, ctx, nodes, opts);
   }
 
   function scheduleStep(stepIdx, time) {
@@ -1289,7 +1295,7 @@
     v.oscs[0].onended = () => set.delete(v);
   }
 
-  function triggerSynthVoice(semi, startTime, vel = 1, ctx = audioCtx, offlineOpts = null) {
+  function triggerSynthVoice(semi, startTime, vel = 1, ctx = audioCtx, offlineOpts = null, customDest = null) {
     const s = synthState;
     const now = startTime;
     const voiceSet = offlineOpts ? offlineOpts.activeVoices : synthVoices;
@@ -1373,10 +1379,15 @@
     const dst = pan ? (out.connect(pan), pan) : out;
     if (offlineOpts) {
       dst.connect(offlineOpts.dest);
+      if (offlineOpts.delay && s.dly > 0) { const d = ctx.createGain(); d.gain.value = s.dly / 100; dst.connect(d); d.connect(offlineOpts.delay); }
+      if (offlineOpts.reverb && s.rev > 0) { const r = ctx.createGain(); r.gain.value = s.rev / 100; dst.connect(r); r.connect(offlineOpts.reverb); }
     } else {
-      dst.connect(driveNode);
-      if (s.dly > 0) { const d = ctx.createGain(); d.gain.value = s.dly / 100; dst.connect(d); d.connect(delayNode); }
-      if (s.rev > 0) { const r = ctx.createGain(); r.gain.value = s.rev / 100; dst.connect(r); r.connect(reverbConvolver); }
+      const dstDry = customDest ? customDest.drive : driveNode;
+      const dstDly = customDest ? customDest.delay : delayNode;
+      const dstRev = customDest ? customDest.reverb : reverbConvolver;
+      dst.connect(dstDry);
+      if (s.dly > 0) { const d = ctx.createGain(); d.gain.value = s.dly / 100; dst.connect(d); d.connect(dstDly); }
+      if (s.rev > 0) { const r = ctx.createGain(); r.gain.value = s.rev / 100; dst.connect(r); r.connect(dstRev); }
     }
 
     oscs.forEach((o) => o.start(now)); lfo.start(now); fmod.start(now);
@@ -1436,9 +1447,9 @@
     return triggerSynthVoice(semi, audioCtx.currentTime, 1);
   }
 
-  function synthPlayScheduled(semi, startTime, gateSec, vel = 0.85) {
+  function synthPlayScheduled(semi, startTime, gateSec, vel = 0.85, customDest = null) {
     if (!audioCtx) return;
-    const voice = triggerSynthVoice(semi, startTime, vel);
+    const voice = triggerSynthVoice(semi, startTime, vel, audioCtx, null, customDest);
     const offTime = startTime + Math.max(0.02, gateSec);
     const delayMs = Math.max(0, (offTime - audioCtx.currentTime) * 1000 - 15);
     const tid = setTimeout(() => {
@@ -1633,12 +1644,16 @@
     onBpmChange: (fn) => bpmListeners.add(fn),
     getStepsLen: () => state.stepsLen,
     getBank: () => state.bank,
+    getActiveBank: () => state.activeBank,
+    isTrackAudible,
+    getKit: () => KIT,
     stepDuration,
     setStatus,
     audioBufferToWavBlob,
     isPlaying: () => isPlaying,
     stopPlay,
     onBeforePlay: (fn) => beforePlayListeners.add(fn),
+    triggerDrumGridStep,
     triggerDrumPatternStep,
     buildOfflineMasterBus,
     startLiveRecording,
@@ -1699,6 +1714,7 @@
     },
     synth: {
       playScheduled: synthPlayScheduled,
+      triggerOfflineVoice: (semi, startTime, vel, offCtx, offlineOpts) => triggerSynthVoice(semi, startTime, vel, offCtx, offlineOpts),
       audition: synthAudition,
       stopAll: stopAllSynthVoices,
       renderLoopOffline: renderSynthLoopOffline,
@@ -1725,6 +1741,16 @@
             if (Array.isArray(row) && row.some((v) => v > 0)) used.add(t.id);
           });
         });
+        const arrState = window.__arrangement && window.__arrangement.getState ? window.__arrangement.getState() : null;
+        if (arrState && Array.isArray(arrState.drumClips)) {
+          arrState.drumClips.forEach((clip) => {
+            if (!clip || !clip.grid) return;
+            KIT.forEach((t) => {
+              const row = clip.grid[t.id];
+              if (Array.isArray(row) && row.some((v) => v > 0)) used.add(t.id);
+            });
+          });
+        }
         return KIT.filter((t) => used.has(t.id)).map((t) => t.id);
       },
       loadCollectedSample: async (meta, b64Wav) => {
