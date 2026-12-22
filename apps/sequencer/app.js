@@ -521,6 +521,7 @@
   }
 
   let tbSelectedTrackId = null;
+  let tbSelectedSoundId = null;
 
   function postTouchBar(msg) {
     const handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.teknoTouchBar;
@@ -529,24 +530,63 @@
     }
   }
 
+  function getTouchBarSounds() {
+    const sounds = [];
+    const visible = getVisibleKit();
+    const grid = ensureGridTracks(state.bank[state.activeBank] && state.bank[state.activeBank].grid);
+    const len = Math.max(16, state.stepsLen || 32);
+    visible.forEach((t) => {
+      const row = grid[t.id] || [];
+      let hasSteps = false;
+      for (let i = 0; i < len; i++) {
+        if ((row[i] || 0) > 0) { hasSteps = true; break; }
+      }
+      if (!hasSteps) return;
+      const ts = state.tracks[t.id] || { mute: false, vol: 1.0 };
+      sounds.push({
+        id: `drum:${t.id}`,
+        kind: 'drum',
+        rawId: t.id,
+        label: t.label,
+        group: t.group,
+        mute: Boolean(ts.mute),
+        vol: Number.isFinite(ts.vol) ? ts.vol : 1.0,
+      });
+    });
+
+    const loops = window.__synthLoops && window.__synthLoops.getLoops ? window.__synthLoops.getLoops() : [];
+    loops.forEach((l) => {
+      sounds.push({
+        id: `loop:${l.id}`,
+        kind: 'loop',
+        rawId: l.id,
+        label: l.name,
+        group: l.source === 'vocal' ? 'vocal' : 'synth',
+        mute: Boolean(l.mute),
+        vol: Number.isFinite(l.vol) ? l.vol : 0.9,
+      });
+    });
+
+    const vSound = window.__vocalLab && window.__vocalLab.getTouchBarSound && window.__vocalLab.getTouchBarSound();
+    if (vSound) sounds.push(vSound);
+
+    return sounds;
+  }
+
   function pushTouchBarState() {
     const visible = getVisibleKit();
     if (!visible.some((t) => t.id === tbSelectedTrackId)) {
       tbSelectedTrackId = visible[0] ? visible[0].id : null;
     }
-    const grid = ensureGridTracks(state.bank[state.activeBank] && state.bank[state.activeBank].grid);
-    const offset = state.page * 16;
-    const rowSteps = tbSelectedTrackId && grid[tbSelectedTrackId] ? grid[tbSelectedTrackId] : [];
-    const steps = [];
-    for (let i = 0; i < 16; i++) steps.push(rowSteps[offset + i] || 0);
+    const sounds = getTouchBarSounds();
+    if (!sounds.some((s) => s.id === tbSelectedSoundId)) {
+      tbSelectedSoundId = sounds[0] ? sounds[0].id : null;
+    }
     postTouchBar({
       type: 'syncState',
       playing: isPlaying,
-      page: state.page,
-      stepsLen: state.stepsLen,
-      selectedTrackId: tbSelectedTrackId || '',
-      tracks: visible.map((t) => ({ id: t.id, label: t.label, group: t.group })),
-      steps,
+      selectedSoundId: tbSelectedSoundId || '',
+      sounds,
     });
   }
 
@@ -610,7 +650,12 @@
           <input type="range" min="5" max="100" value="${ts.decay !== undefined ? ts.decay : 100}" step="1" data-decay title="Decay (Ableton-style)" />
           <span data-decay-lbl>${ts.decay !== undefined && ts.decay < 100 ? ts.decay + '%' : 'FULL'}</span>
         </div>
+        <button type="button" class="tiny-btn track-remove-btn" data-remove title="Remove ${item.label} from active kit (re-add in Library)">×</button>
       `;
+
+      meta.querySelector('[data-remove]').addEventListener('click', () => {
+        window.__tekno.samples.setInKit(item.id, false);
+      });
 
       // Audition click & Touch Bar selection
       meta.querySelector('[data-audition]').addEventListener('click', async () => {
@@ -625,12 +670,14 @@
         e.currentTarget.classList.toggle('mute-on', ts.mute);
         row.classList.toggle('muted', ts.mute);
         saveState();
+        pushTouchBarState();
       });
 
       meta.querySelector('[data-solo]').addEventListener('click', (e) => {
         ts.solo = !ts.solo;
         e.currentTarget.classList.toggle('solo-on', ts.solo);
         saveState();
+        pushTouchBarState();
       });
 
       meta.querySelector('[data-dly]').addEventListener('click', (e) => {
@@ -648,6 +695,7 @@
       meta.querySelector('[data-vol]').addEventListener('input', (e) => {
         ts.vol = Number(e.target.value) / 100;
         saveState();
+        pushTouchBarState();
       });
 
       const pLbl = meta.querySelector('[data-pitch-lbl]');
@@ -720,7 +768,7 @@
     cellEl.classList.remove('v1', 'v2', 'v3');
     if (val > 0) cellEl.classList.add('v' + val);
     saveState();
-    if (tid === tbSelectedTrackId) pushTouchBarState();
+    pushTouchBarState();
   }
 
   function syncGridFromState() {
@@ -2010,38 +2058,123 @@
 
   window.__teknoTouchBar = {
     togglePlay,
-    selectTrack: (id) => selectTouchBarTrack(id, true),
-    stepTrack: (delta) => {
-      const visible = getVisibleKit();
-      if (!visible.length) return;
-      const idx = Math.max(0, visible.findIndex((t) => t.id === tbSelectedTrackId));
-      const next = visible[(idx + delta + visible.length) % visible.length];
-      if (next) selectTouchBarTrack(next.id, true);
+    selectSound: (id) => {
+      tbSelectedSoundId = id || null;
+      pushTouchBarState();
     },
-    setStep: (col, val) => {
-      const visible = getVisibleKit();
-      if (!visible.some((t) => t.id === tbSelectedTrackId)) {
-        tbSelectedTrackId = visible[0] ? visible[0].id : null;
+    toggleSoundMute: (id) => {
+      const targetId = id || tbSelectedSoundId;
+      if (!targetId) return;
+      const [kind, rawId] = targetId.split(':');
+      if (kind === 'drum') {
+        const ts = state.tracks[rawId];
+        if (!ts) return;
+        ts.mute = !ts.mute;
+        const row = document.querySelector(`.track-row[data-tid="${rawId}"]`);
+        if (row) {
+          row.classList.toggle('muted', ts.mute);
+          const btn = row.querySelector('[data-mute]');
+          if (btn) btn.classList.toggle('mute-on', ts.mute);
+        }
+        saveState();
+      } else if (kind === 'loop' && window.__synthLoops) {
+        const loop = window.__synthLoops.getLoops().find((l) => l.id === rawId);
+        if (loop) window.__synthLoops.setMute(rawId, !loop.mute);
+      } else if (kind === 'vocal' && window.__vocalLab) {
+        const cur = window.__vocalLab.getTouchBarSound();
+        if (cur) window.__vocalLab.setMute(!cur.mute);
       }
-      if (!tbSelectedTrackId || col < 0 || col >= 16) return;
-      const stepIdx = state.page * 16 + col;
-      const grid = ensureGridTracks(state.bank[state.activeBank].grid);
-      grid[tbSelectedTrackId][stepIdx] = val;
-      const cell = document.querySelector(`.step-cell[data-tid="${tbSelectedTrackId}"][data-col="${col}"]`);
-      if (cell) {
-        cell.classList.remove('v1', 'v2', 'v3');
-        if (val > 0) cell.classList.add('v' + val);
+      pushTouchBarState();
+    },
+    setSoundVol: (id, vol) => {
+      const targetId = id || tbSelectedSoundId;
+      if (!targetId) return;
+      const clamped = Math.max(0, Math.min(1.2, Number(vol) || 0));
+      const [kind, rawId] = targetId.split(':');
+      if (kind === 'drum') {
+        const ts = state.tracks[rawId];
+        if (!ts) return;
+        ts.vol = clamped;
+        const row = document.querySelector(`.track-row[data-tid="${rawId}"]`);
+        const inp = row && row.querySelector('[data-vol]');
+        if (inp) inp.value = String(Math.round(clamped * 100));
+        saveState();
+      } else if (kind === 'loop' && window.__synthLoops) {
+        window.__synthLoops.setVol(rawId, clamped);
+      } else if (kind === 'vocal' && window.__vocalLab) {
+        window.__vocalLab.setVol(clamped);
       }
-      saveState();
       pushTouchBarState();
     },
     requestSync: pushTouchBarState,
   };
+
+  function setActivePage(page) {
+    const target = ['drums', 'synth', 'vocals', 'arrange'].includes(page) ? page : 'drums';
+    document.querySelectorAll('[data-page]').forEach((el) => {
+      el.hidden = el.dataset.page !== target;
+    });
+    document.querySelectorAll('#pageTabs [data-page-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.pageTab === target);
+    });
+    if (target === 'synth') {
+      const sb = document.getElementById('synthBody');
+      const sgb = document.getElementById('surgeBody');
+      if (sb && sgb && sb.hidden && sgb.hidden) {
+        document.getElementById('synthToggle')?.click();
+      }
+    } else if (target === 'vocals') {
+      const vb = document.getElementById('vocalBody');
+      if (vb && vb.hidden) document.getElementById('vocalToggle')?.click();
+    } else if (target === 'arrange') {
+      const ab = document.getElementById('arrBody');
+      if (ab && ab.hidden) document.getElementById('arrToggle')?.click();
+    }
+  }
+
+  function initPageAndLibraryUI() {
+    document.querySelectorAll('#pageTabs [data-page-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => setActivePage(btn.dataset.pageTab));
+    });
+    window.__tekno.setPage = setActivePage;
+
+    const modal = document.getElementById('sampleLibModal');
+    const openBtn = document.getElementById('openLibraryBtn');
+    const closeBtn = document.getElementById('sampleLibClose');
+    const libBody = document.getElementById('sampleLibBody');
+    const libSec = document.getElementById('sampleLibSection');
+    const closeModal = () => {
+      if (modal) modal.hidden = true;
+    };
+    if (openBtn && modal) {
+      openBtn.addEventListener('click', () => {
+        if (libBody) libBody.hidden = false;
+        if (libSec) libSec.classList.add('open');
+        modal.hidden = false;
+      });
+    }
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+    if (modal) {
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeModal();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && modal && !modal.hidden) closeModal();
+    });
+  }
 
   // Init
   renderBank();
   renderSequencer();
   syncLenPageUI();
   initSynthUI();
-  pushTouchBarState();
+  initPageAndLibraryUI();
+  setActivePage('drums');
+  setTimeout(() => {
+    if (window.__synthLoops && window.__synthLoops.onChange) {
+      window.__synthLoops.onChange(pushTouchBarState);
+    }
+    pushTouchBarState();
+  }, 0);
 })();

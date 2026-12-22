@@ -1,13 +1,15 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 
-@interface TrackInfo : NSObject
-@property (nonatomic, copy) NSString *trackId;
+@interface SoundInfo : NSObject
+@property (nonatomic, copy) NSString *soundId;
 @property (nonatomic, copy) NSString *label;
 @property (nonatomic, copy) NSString *group;
+@property (nonatomic, assign) BOOL mute;
+@property (nonatomic, assign) double vol;
 @end
 
-@implementation TrackInfo
+@implementation SoundInfo
 @end
 
 static NSColor *GroupColor(NSString *group) {
@@ -20,6 +22,12 @@ static NSColor *GroupColor(NSString *group) {
     if ([group isEqualToString:@"hat"]) {
         return [NSColor colorWithCalibratedRed:0.31 green:0.66 blue:1.0 alpha:1.0];
     }
+    if ([group isEqualToString:@"synth"]) {
+        return [NSColor colorWithCalibratedRed:0.24 green:0.78 blue:0.91 alpha:1.0];
+    }
+    if ([group isEqualToString:@"vocal"]) {
+        return [NSColor colorWithCalibratedRed:0.76 green:0.47 blue:1.0 alpha:1.0];
+    }
     return [NSColor colorWithCalibratedRed:0.24 green:0.88 blue:0.61 alpha:1.0];
 }
 
@@ -30,165 +38,6 @@ static void AttachTouchBarRecursively(NSView *view, NSTouchBar *bar) {
         AttachTouchBarRecursively(sub, bar);
     }
 }
-
-@interface StepStripTouchView : NSView
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *steps;
-@property (nonatomic, assign) NSInteger playheadCol;
-@property (nonatomic, copy) NSString *group;
-@property (nonatomic, copy) void (^onSetStep)(NSInteger col, NSInteger val);
-- (void)updateSteps:(NSArray<NSNumber *> *)newSteps;
-@end
-
-@implementation StepStripTouchView {
-    NSTouch *_activeTouch;
-    NSInteger _paintVal;
-    NSInteger _lastCol;
-}
-
-- (instancetype)initWithFrame:(NSRect)frameRect {
-    self = [super initWithFrame:frameRect];
-    if (self) {
-        self.allowedTouchTypes = NSTouchTypeMaskDirect;
-        self.wantsRestingTouches = NO;
-        _steps = [NSMutableArray arrayWithCapacity:16];
-        for (int i = 0; i < 16; i++) [_steps addObject:@0];
-        _playheadCol = -1;
-        _group = @"kick";
-        _paintVal = 2;
-        _lastCol = -1;
-    }
-    return self;
-}
-
-- (NSSize)intrinsicContentSize {
-    return NSMakeSize(420, 30);
-}
-
-- (void)updateSteps:(NSArray<NSNumber *> *)newSteps {
-    [_steps removeAllObjects];
-    for (int i = 0; i < 16; i++) {
-        if (i < (int)newSteps.count) [_steps addObject:newSteps[i]];
-        else [_steps addObject:@0];
-    }
-    self.needsDisplay = YES;
-}
-
-- (void)setPlayheadCol:(NSInteger)playheadCol {
-    if (_playheadCol != playheadCol) {
-        _playheadCol = playheadCol;
-        self.needsDisplay = YES;
-    }
-}
-
-- (void)setGroup:(NSString *)group {
-    _group = [group copy];
-    self.needsDisplay = YES;
-}
-
-- (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
-    NSRect b = self.bounds;
-    if (b.size.width <= 16) return;
-
-    const NSInteger cols = 16;
-    const CGFloat gap = 3.0;
-    const CGFloat cellW = (b.size.width - gap * (cols - 1)) / (CGFloat)cols;
-    NSColor *accent = GroupColor(self.group);
-
-    for (NSInteger col = 0; col < cols; col++) {
-        CGFloat x = col * (cellW + gap);
-        NSRect rect = NSMakeRect(x, 2, cellW, b.size.height - 4);
-        BOOL isBeatGroup = ((col / 4) % 2) == 1;
-
-        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:3 yRadius:3];
-        [[NSColor colorWithWhite:1.0 alpha:(isBeatGroup ? 0.16 : 0.08)] setFill];
-        [bg fill];
-
-        NSInteger val = col < (NSInteger)self.steps.count ? self.steps[col].integerValue : 0;
-        if (val > 0) {
-            CGFloat frac = (val == 1) ? 0.45 : ((val == 2) ? 0.78 : 1.0);
-            CGFloat fillH = MAX(4.0, (rect.size.height - 2.0) * frac);
-            NSRect fillRect = NSMakeRect(rect.origin.x + 1, rect.origin.y + 1, MAX(2.0, rect.size.width - 2.0), fillH);
-            NSBezierPath *fillPath = [NSBezierPath bezierPathWithRoundedRect:fillRect xRadius:2 yRadius:2];
-            [[accent colorWithAlphaComponent:(val == 1 ? 0.6 : 0.95)] setFill];
-            [fillPath fill];
-
-            if (val == 3) {
-                [[NSColor colorWithWhite:1.0 alpha:0.9] setFill];
-                NSRectFill(NSMakeRect(fillRect.origin.x, NSMaxY(fillRect) - 2, fillRect.size.width, 2));
-            }
-        }
-
-        if (col == self.playheadCol) {
-            [[NSColor whiteColor] setStroke];
-            bg.lineWidth = 1.6;
-            [bg stroke];
-        } else if (col % 4 == 0) {
-            [[NSColor colorWithWhite:1.0 alpha:0.25] setStroke];
-            bg.lineWidth = 0.8;
-            [bg stroke];
-        }
-    }
-}
-
-- (NSInteger)colForTouch:(NSTouch *)touch {
-    NSPoint loc = [touch locationInView:self];
-    CGFloat ratio = MAX(0.0, MIN(0.9999, loc.x / MAX(1.0, self.bounds.size.width)));
-    return (NSInteger)(ratio * 16.0);
-}
-
-- (void)touchesBeganWithEvent:(NSEvent *)event {
-    if (_activeTouch != nil) return;
-    NSTouch *touch = [event touchesMatchingPhase:NSTouchPhaseBegan inView:self].anyObject;
-    if (!touch) return;
-    _activeTouch = touch;
-    NSInteger col = [self colForTouch:touch];
-    NSInteger cur = col < (NSInteger)self.steps.count ? self.steps[col].integerValue : 0;
-    _paintVal = cur > 0 ? 0 : 2;
-    _lastCol = col;
-    self.steps[col] = @(_paintVal);
-    self.needsDisplay = YES;
-    if (self.onSetStep) self.onSetStep(col, _paintVal);
-}
-
-- (void)touchesMovedWithEvent:(NSEvent *)event {
-    if (!_activeTouch) return;
-    NSSet<NSTouch *> *touches = [event touchesMatchingPhase:NSTouchPhaseMoved inView:self];
-    NSTouch *match = nil;
-    for (NSTouch *t in touches) {
-        if ([t.identity isEqual:_activeTouch.identity]) {
-            match = t;
-            break;
-        }
-    }
-    if (!match) return;
-    NSInteger col = [self colForTouch:match];
-    if (col != _lastCol) {
-        _lastCol = col;
-        self.steps[col] = @(_paintVal);
-        self.needsDisplay = YES;
-        if (self.onSetStep) self.onSetStep(col, _paintVal);
-    }
-}
-
-- (void)touchesEndedWithEvent:(NSEvent *)event {
-    if (!_activeTouch) return;
-    NSSet<NSTouch *> *touches = [event touchesMatchingPhase:NSTouchPhaseEnded inView:self];
-    for (NSTouch *t in touches) {
-        if ([t.identity isEqual:_activeTouch.identity]) {
-            _activeTouch = nil;
-            _lastCol = -1;
-            break;
-        }
-    }
-}
-
-- (void)touchesCancelledWithEvent:(NSEvent *)event {
-    _activeTouch = nil;
-    _lastCol = -1;
-}
-
-@end
 
 @interface SequencerWebView : WKWebView
 @property (nonatomic, copy) NSTouchBar * (^touchBarProvider)(void);
@@ -211,26 +60,21 @@ static void AttachTouchBarRecursively(NSView *view, NSTouchBar *bar) {
 @end
 
 static NSString *const kTBPlay = @"com.tekno.tb.play";
-static NSString *const kTBPrev = @"com.tekno.tb.prev";
-static NSString *const kTBPicker = @"com.tekno.tb.picker";
-static NSString *const kTBNext = @"com.tekno.tb.next";
-static NSString *const kTBSteps = @"com.tekno.tb.steps";
 static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
+static NSString *const kTBMute = @"com.tekno.tb.mute";
+static NSString *const kTBVolume = @"com.tekno.tb.volume";
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTouchBarDelegate, NSScrubberDataSource, NSScrubberDelegate, NSScrubberFlowLayoutDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKDownloadDelegate>
 @property (nonatomic, strong) MainWindow *window;
 @property (nonatomic, strong) SequencerWebView *webView;
 @property (nonatomic, strong) NSTouchBar *customTouchBar;
 @property (nonatomic, strong) NSButton *playBtn;
-@property (nonatomic, strong) NSPopoverTouchBarItem *pickerItem;
-@property (nonatomic, strong) NSButton *pickerBtn;
 @property (nonatomic, strong) NSScrubber *scrubber;
-@property (nonatomic, strong) StepStripTouchView *stepStrip;
-@property (nonatomic, strong) NSMutableArray<TrackInfo *> *tracks;
-@property (nonatomic, copy) NSString *selectedTrackId;
+@property (nonatomic, strong) NSButton *muteBtn;
+@property (nonatomic, strong) NSSlider *volSlider;
+@property (nonatomic, strong) NSMutableArray<SoundInfo *> *sounds;
+@property (nonatomic, copy) NSString *selectedSoundId;
 @property (nonatomic, assign) BOOL isPlaying;
-@property (nonatomic, strong) NSArray<NSNumber *> *currentSteps;
-@property (nonatomic, copy) NSString *currentGroup;
 @end
 
 @implementation AppDelegate
@@ -300,12 +144,8 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     [NSApplication sharedApplication].automaticCustomizeTouchBarMenuItemEnabled = NO;
     [self setupMainMenu];
 
-    self.tracks = [NSMutableArray array];
-    self.selectedTrackId = @"";
-    self.currentGroup = @"kick";
-    NSMutableArray *zeros = [NSMutableArray arrayWithCapacity:16];
-    for (int i = 0; i < 16; i++) [zeros addObject:@0];
-    self.currentSteps = zeros;
+    self.sounds = [NSMutableArray array];
+    self.selectedSoundId = @"";
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     [config.userContentController addScriptMessageHandler:self name:@"teknoTouchBar"];
@@ -372,7 +212,7 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     if (self.customTouchBar) return self.customTouchBar;
     NSTouchBar *bar = [[NSTouchBar alloc] init];
     bar.delegate = self;
-    bar.defaultItemIdentifiers = @[kTBPlay, kTBPrev, kTBPicker, kTBNext, kTBSteps];
+    bar.defaultItemIdentifiers = @[kTBPlay, kTBScrubber, kTBMute, kTBVolume];
     self.customTouchBar = bar;
     return bar;
 }
@@ -388,29 +228,6 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
-    if ([identifier isEqualToString:kTBPrev]) {
-        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
-        NSButton *btn = [NSButton buttonWithTitle:@"◀" target:self action:@selector(onPrevTapped)];
-        [btn.widthAnchor constraintEqualToConstant:26].active = YES;
-        item.view = btn;
-        return item;
-    }
-    if ([identifier isEqualToString:kTBPicker]) {
-        NSPopoverTouchBarItem *pop = [[NSPopoverTouchBarItem alloc] initWithIdentifier:identifier];
-        pop.showsCloseButton = YES;
-        NSButton *btn = [NSButton buttonWithTitle:@"Sound" target:pop action:@selector(showPopover:)];
-        [btn.widthAnchor constraintEqualToConstant:104].active = YES;
-        self.pickerBtn = btn;
-        pop.collapsedRepresentation = btn;
-
-        NSTouchBar *popBar = [[NSTouchBar alloc] init];
-        popBar.delegate = self;
-        popBar.defaultItemIdentifiers = @[kTBScrubber];
-        pop.popoverTouchBar = popBar;
-        self.pickerItem = pop;
-        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
-        return pop;
-    }
     if ([identifier isEqualToString:kTBScrubber]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
         NSScrubber *scrub = [[NSScrubber alloc] init];
@@ -420,72 +237,67 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
         scrub.showsAdditionalContentIndicators = YES;
         scrub.dataSource = self;
         scrub.delegate = self;
-        [scrub registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"TrackCell"];
+        [scrub registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"SoundCell"];
+        scrub.translatesAutoresizingMaskIntoConstraints = NO;
+        [scrub.heightAnchor constraintEqualToConstant:30].active = YES;
+        [scrub.widthAnchor constraintGreaterThanOrEqualToConstant:260].active = YES;
         self.scrubber = scrub;
         item.view = scrub;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
-    if ([identifier isEqualToString:kTBNext]) {
+    if ([identifier isEqualToString:kTBMute]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
-        NSButton *btn = [NSButton buttonWithTitle:@"▶" target:self action:@selector(onNextTapped)];
-        [btn.widthAnchor constraintEqualToConstant:26].active = YES;
+        NSButton *btn = [NSButton buttonWithTitle:@"M" target:self action:@selector(onMuteTapped)];
+        [btn.widthAnchor constraintEqualToConstant:42].active = YES;
+        self.muteBtn = btn;
         item.view = btn;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
-    if ([identifier isEqualToString:kTBSteps]) {
+    if ([identifier isEqualToString:kTBVolume]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
-        StepStripTouchView *strip = [[StepStripTouchView alloc] initWithFrame:NSMakeRect(0, 0, 420, 30)];
-        strip.translatesAutoresizingMaskIntoConstraints = NO;
-        [strip.heightAnchor constraintEqualToConstant:30].active = YES;
-        [strip.widthAnchor constraintGreaterThanOrEqualToConstant:320].active = YES;
-        NSLayoutConstraint *prefW = [strip.widthAnchor constraintEqualToConstant:420];
-        prefW.priority = NSLayoutPriorityDefaultHigh;
-        prefW.active = YES;
-        __weak typeof(self) weakSelf = self;
-        strip.onSetStep = ^(NSInteger col, NSInteger val) {
-            [weakSelf evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setStep(%ld, %ld);", (long)col, (long)val]];
-        };
-        self.stepStrip = strip;
-        item.view = strip;
+        NSSlider *slider = [NSSlider sliderWithValue:1.0 minValue:0.0 maxValue:1.2 target:self action:@selector(onVolumeChanged:)];
+        slider.continuous = YES;
+        slider.translatesAutoresizingMaskIntoConstraints = NO;
+        [slider.widthAnchor constraintEqualToConstant:175].active = YES;
+        self.volSlider = slider;
+        item.view = slider;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
     return nil;
 }
 
+- (SoundInfo *)selectedSound {
+    for (SoundInfo *s in self.sounds) {
+        if ([s.soundId isEqualToString:self.selectedSoundId]) return s;
+    }
+    return self.sounds.firstObject;
+}
+
 - (void)refreshTouchBarUI {
-    if (self.stepStrip) {
-        [self.stepStrip updateSteps:self.currentSteps];
-        self.stepStrip.group = self.currentGroup ?: @"kick";
-    }
-
-    TrackInfo *selected = nil;
-    NSInteger selIdx = -1;
-    for (NSInteger i = 0; i < (NSInteger)self.tracks.count; i++) {
-        if ([self.tracks[i].trackId isEqualToString:self.selectedTrackId]) {
-            selected = self.tracks[i];
-            selIdx = i;
-            break;
-        }
-    }
-
-    if (selected) {
-        self.currentGroup = selected.group;
-        if (self.stepStrip) self.stepStrip.group = selected.group;
-        if (self.pickerBtn) {
-            self.pickerBtn.title = selected.label;
-            self.pickerBtn.bezelColor = [GroupColor(selected.group) colorWithAlphaComponent:0.38];
-        }
-    } else if (self.pickerBtn) {
-        self.pickerBtn.title = @"No Sound";
-    }
+    SoundInfo *selected = [self selectedSound];
+    NSInteger selIdx = selected ? (NSInteger)[self.sounds indexOfObject:selected] : -1;
 
     if (self.playBtn) {
         self.playBtn.title = self.isPlaying ? @"■" : @"▶";
         self.playBtn.bezelColor = self.isPlaying
             ? [NSColor colorWithCalibratedRed:0.16 green:0.64 blue:0.43 alpha:1.0]
             : [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
+    }
+
+    if (self.muteBtn) {
+        self.muteBtn.enabled = (selected != nil);
+        self.muteBtn.title = (selected && selected.mute) ? @"MUTE" : @"M";
+        self.muteBtn.bezelColor = (selected && selected.mute)
+            ? [NSColor colorWithCalibratedRed:0.78 green:0.22 blue:0.20 alpha:1.0]
+            : [NSColor colorWithCalibratedRed:0.22 green:0.25 blue:0.29 alpha:1.0];
+    }
+
+    if (self.volSlider) {
+        self.volSlider.enabled = (selected != nil);
+        if (selected) self.volSlider.doubleValue = selected.vol;
     }
 
     if (self.scrubber) {
@@ -502,43 +314,66 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.togglePlay();"];
 }
 
-- (void)onPrevTapped {
-    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.stepTrack(-1);"];
+- (void)onMuteTapped {
+    SoundInfo *sel = [self selectedSound];
+    if (!sel) return;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[sel.soundId] options:0 error:nil];
+    if (jsonData) {
+        NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+        [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.toggleSoundMute(%@[0]);", json]];
+    }
 }
 
-- (void)onNextTapped {
-    [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.stepTrack(1);"];
+- (void)onVolumeChanged:(NSSlider *)sender {
+    SoundInfo *sel = [self selectedSound];
+    if (!sel) return;
+    sel.vol = sender.doubleValue;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[sel.soundId] options:0 error:nil];
+    if (jsonData) {
+        NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+        [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setSoundVol(%@[0], %.4f);", json, sel.vol]];
+    }
 }
 
 #pragma mark - NSScrubber
 
 - (NSInteger)numberOfItemsForScrubber:(NSScrubber *)scrubber {
-    return (NSInteger)self.tracks.count;
+    return (NSInteger)self.sounds.count;
 }
 
 - (__kindof NSScrubberItemView *)scrubber:(NSScrubber *)scrubber viewForItemAtIndex:(NSInteger)index {
-    NSScrubberTextItemView *view = [scrubber makeItemWithIdentifier:@"TrackCell" owner:nil];
-    TrackInfo *t = self.tracks[index];
-    view.title = t.label;
-    view.textField.textColor = GroupColor(t.group);
+    NSScrubberTextItemView *view = [scrubber makeItemWithIdentifier:@"SoundCell" owner:nil];
+    SoundInfo *s = self.sounds[index];
+    NSInteger pct = (NSInteger)llround(s.vol * 100.0);
+    view.title = s.mute
+        ? [NSString stringWithFormat:@"%@ · M", s.label]
+        : [NSString stringWithFormat:@"%@ %ld%%", s.label, (long)pct];
+    view.textField.textColor = s.mute
+        ? [NSColor colorWithWhite:0.5 alpha:1.0]
+        : GroupColor(s.group);
     return view;
 }
 
 - (NSSize)scrubber:(NSScrubber *)scrubber layout:(NSScrubberFlowLayout *)layout sizeForItemAtIndex:(NSInteger)itemIndex {
-    NSString *title = self.tracks[itemIndex].label;
-    CGFloat w = MAX(72.0, MIN(170.0, title.length * 7.5 + 20.0));
+    SoundInfo *s = self.sounds[itemIndex];
+    NSInteger pct = (NSInteger)llround(s.vol * 100.0);
+    NSString *title = s.mute
+        ? [NSString stringWithFormat:@"%@ · M", s.label]
+        : [NSString stringWithFormat:@"%@ %ld%%", s.label, (long)pct];
+    CGFloat w = MAX(80.0, MIN(185.0, title.length * 7.2 + 22.0));
     return NSMakeSize(w, 30.0);
 }
 
 - (void)scrubber:(NSScrubber *)scrubber didSelectItemAtIndex:(NSInteger)selectedIndex {
-    if (selectedIndex < 0 || selectedIndex >= (NSInteger)self.tracks.count) return;
-    NSString *tid = self.tracks[selectedIndex].trackId;
-    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[tid] options:0 error:nil];
+    if (selectedIndex < 0 || selectedIndex >= (NSInteger)self.sounds.count) return;
+    NSString *sid = self.sounds[selectedIndex].soundId;
+    self.selectedSoundId = sid;
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:@[sid] options:0 error:nil];
     if (jsonData) {
         NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
-        [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.selectTrack(%@[0]);", json]];
+        [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.selectSound(%@[0]);", json]];
     }
-    [self.pickerItem dismissPopover:nil];
+    [self refreshTouchBarUI];
 }
 
 #pragma mark - Project File Bridge
@@ -791,38 +626,29 @@ static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
     if (![type isKindOfClass:[NSString class]]) return;
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([type isEqualToString:@"playhead"]) {
-            NSNumber *col = body[@"col"];
-            if ([col isKindOfClass:[NSNumber class]]) {
-                self.stepStrip.playheadCol = col.integerValue;
-            }
-            return;
-        }
         if ([type isEqualToString:@"syncState"]) {
             self.isPlaying = [body[@"playing"] boolValue];
-            self.selectedTrackId = [body[@"selectedTrackId"] isKindOfClass:[NSString class]] ? body[@"selectedTrackId"] : @"";
+            self.selectedSoundId = [body[@"selectedSoundId"] isKindOfClass:[NSString class]] ? body[@"selectedSoundId"] : @"";
 
-            NSArray *rawTracks = body[@"tracks"];
-            if ([rawTracks isKindOfClass:[NSArray class]]) {
-                [self.tracks removeAllObjects];
-                for (id entry in rawTracks) {
+            NSArray *rawSounds = body[@"sounds"];
+            if ([rawSounds isKindOfClass:[NSArray class]]) {
+                [self.sounds removeAllObjects];
+                for (id entry in rawSounds) {
                     if (![entry isKindOfClass:[NSDictionary class]]) continue;
-                    NSString *tid = entry[@"id"];
+                    NSString *sid = entry[@"id"];
                     NSString *lbl = entry[@"label"];
                     NSString *grp = entry[@"group"];
-                    if (tid && lbl && grp) {
-                        TrackInfo *ti = [[TrackInfo alloc] init];
-                        ti.trackId = tid;
-                        ti.label = lbl;
-                        ti.group = grp;
-                        [self.tracks addObject:ti];
+                    if (sid && lbl && grp) {
+                        SoundInfo *si = [[SoundInfo alloc] init];
+                        si.soundId = sid;
+                        si.label = lbl;
+                        si.group = grp;
+                        si.mute = [entry[@"mute"] boolValue];
+                        NSNumber *volNum = entry[@"vol"];
+                        si.vol = [volNum isKindOfClass:[NSNumber class]] ? volNum.doubleValue : 1.0;
+                        [self.sounds addObject:si];
                     }
                 }
-            }
-
-            NSArray *rawSteps = body[@"steps"];
-            if ([rawSteps isKindOfClass:[NSArray class]]) {
-                self.currentSteps = rawSteps;
             }
 
             [self refreshTouchBarUI];

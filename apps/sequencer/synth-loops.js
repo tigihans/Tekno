@@ -293,6 +293,7 @@
         row.classList.toggle('muted', loop.mute);
         syncLoopBus(loop);
         dbPut(serializeLoop(loop));
+        notifyChange();
       });
 
       meta.querySelector('[data-dly]').addEventListener('click', (e) => {
@@ -313,6 +314,7 @@
         loop.vol = Number(e.target.value) / 100;
         syncLoopBus(loop);
         dbPut(serializeLoop(loop));
+        notifyChange();
       });
 
       meta.querySelector('[data-dl]').addEventListener('click', async () => {
@@ -683,11 +685,38 @@
     notifyChange();
   }
 
+  function setLoopMute(id, mute) {
+    const loop = loops.find((l) => l.id === id);
+    if (!loop) return;
+    loop.mute = Boolean(mute);
+    syncLoopBus(loop);
+    dbPut(serializeLoop(loop));
+    renderLoops();
+    notifyChange();
+  }
+
+  function setLoopVol(id, vol) {
+    const loop = loops.find((l) => l.id === id);
+    if (!loop) return;
+    loop.vol = Math.max(0, Math.min(1.2, Number(vol) || 0));
+    syncLoopBus(loop);
+    dbPut(serializeLoop(loop));
+    const row = Array.from(listEl.querySelectorAll('.loop-row')).find((r) => {
+      const lbl = r.querySelector('.pad-trigger span:last-child');
+      return lbl && lbl.textContent === loop.name;
+    });
+    const volInp = row && row.querySelector('[data-vol]');
+    if (volInp) volInp.value = String(Math.round(loop.vol * 100));
+    notifyChange();
+  }
+
   window.__synthLoops = {
     addLoop,
     nextName,
     renderOffline,
     getLoops: () => loops,
+    setMute: setLoopMute,
+    setVol: setLoopVol,
     onChange: (fn) => changeListeners.add(fn),
     triggerLoopAt,
     stopLoop,

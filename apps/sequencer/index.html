@@ -15,6 +15,12 @@
         <input type="text" id="projectNameInput" class="project-name-input" value="Untitled" maxlength="48" spellcheck="false" title="Project name" />
         <span class="project-badge" id="projectModeBadge" title="Not saved yet">UNSAVED</span>
       </div>
+      <nav class="seg-group page-tabs" id="pageTabs" aria-label="Workspace Pages">
+        <button type="button" class="seg-btn active" data-page-tab="drums">DRUMS</button>
+        <button type="button" class="seg-btn" data-page-tab="synth">SYNTH</button>
+        <button type="button" class="seg-btn" data-page-tab="vocals">VOCALS</button>
+        <button type="button" class="seg-btn" data-page-tab="arrange">ARRANGE</button>
+      </nav>
       <div class="project-actions">
         <button type="button" class="btn-mini" id="projNewBtn" title="New blank project (⌘N)">NEW</button>
         <button type="button" class="btn-action" id="projOpenBtn" title="Open .tekno file, project folder, or .tekno.zip (⌘O)">OPEN</button>
@@ -78,8 +84,10 @@
       </div>
     </header>
 
-    <!-- Pattern Bank + Master Techno FX Strip -->
-    <section class="rack-strip">
+    <!-- Main Workspace Stage (100vh non-scrolling) -->
+    <div class="page-stage">
+      <!-- Pattern Bank + Master Techno FX Strip (Drums Page) -->
+      <section class="rack-strip" data-page="drums">
       <div class="bank-panel">
         <span class="strip-label">PATTERNS</span>
         <div class="bank-slots" id="bankSlots"></div>
@@ -118,96 +126,97 @@
       </div>
     </section>
 
-    <!-- Simple Synth (collapsible, Ableton Simpler-style) -->
-    <section class="synth-rack" id="synthRack">
-      <button class="synth-head" id="synthToggle" aria-expanded="false">
-        <span class="synth-caret">&#9656;</span>
-        <span class="strip-label">SIMPLE SYNTH</span>
-        <span class="synth-sub">Osc &middot; Filter &middot; Envelopes &middot; LFO &middot; Global</span>
-        <span class="seq-badge" id="synthSeqBadge" hidden>SEQ ON</span>
-      </button>
-      <div class="synth-body" id="synthBody" hidden>
-        <div class="synth-grid" id="synthGrid"></div>
-        <div class="synth-seq-slot" id="synthSeqSlot"></div>
-        <div class="synth-kbd" id="synthKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
-      </div>
-    </section>
+    <!-- Synth Page (Simple Synth, Surge XT & Synth Loops) -->
+    <div class="page-scroll" data-page="synth" hidden>
+      <!-- Simple Synth (collapsible, Ableton Simpler-style) -->
+      <section class="synth-rack" id="synthRack">
+        <button class="synth-head" id="synthToggle" aria-expanded="false">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">SIMPLE SYNTH</span>
+          <span class="synth-sub">Osc &middot; Filter &middot; Envelopes &middot; LFO &middot; Global</span>
+          <span class="seq-badge" id="synthSeqBadge" hidden>SEQ ON</span>
+        </button>
+        <div class="synth-body" id="synthBody" hidden>
+          <div class="synth-grid" id="synthGrid"></div>
+          <div class="synth-seq-slot" id="synthSeqSlot"></div>
+          <div class="synth-kbd" id="synthKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
+        </div>
+      </section>
 
-    <!-- Surge XT engine (real open-source synth compiled to WebAssembly) -->
-    <section class="synth-rack" id="surgeRack">
-      <button class="synth-head" id="surgeToggle" aria-expanded="false">
-        <span class="synth-caret">&#9656;</span>
-        <span class="strip-label">SURGE XT ENGINE</span>
-        <span class="synth-sub" id="surgeStatus">open-source hybrid synth &middot; 300+ presets &middot; loads on first open (30 MB)</span>
-        <span class="seq-badge" id="surgeSeqBadge" hidden>SEQ ON</span>
-      </button>
-      <div class="synth-body" id="surgeBody" hidden>
-        <div class="synth-grid" id="surgeGrid"></div>
-        <div class="synth-seq-slot" id="surgeSeqSlot"></div>
-        <div class="synth-kbd" id="surgeKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
-      </div>
-    </section>
+      <!-- Surge XT engine (real open-source synth compiled to WebAssembly) -->
+      <section class="synth-rack" id="surgeRack">
+        <button class="synth-head" id="surgeToggle" aria-expanded="false">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">SURGE XT ENGINE</span>
+          <span class="synth-sub" id="surgeStatus">open-source hybrid synth &middot; 300+ presets &middot; loads on first open (30 MB)</span>
+          <span class="seq-badge" id="surgeSeqBadge" hidden>SEQ ON</span>
+        </button>
+        <div class="synth-body" id="surgeBody" hidden>
+          <div class="synth-grid" id="surgeGrid"></div>
+          <div class="synth-seq-slot" id="surgeSeqSlot"></div>
+          <div class="synth-kbd" id="surgeKbd" title="Mouse or keys A&ndash;K / W E T Y U"></div>
+        </div>
+      </section>
 
-    <!-- Vocal Lab (collapsible vocal chopper, distortion & extraction rack) -->
-    <section class="synth-rack vocal-rack" id="vocalRack">
-      <button class="synth-head" id="vocalToggle" aria-expanded="false">
-        <span class="synth-caret">&#9656;</span>
-        <span class="strip-label">VOCAL LAB</span>
-        <span class="synth-sub" id="vocalSummary">cut &middot; pitch &middot; distort &middot; crush &middot; gate &middot; send to kit / arrangement</span>
-        <span class="seq-badge" id="vocalBadge" hidden>PLAYING</span>
-      </button>
-      <div class="synth-body vocal-body" id="vocalBody" hidden>
-        <div id="vocalMount"></div>
-      </div>
-    </section>
+      <!-- Recorded Synth Loops (frozen audio loops synced to transport) -->
+      <section class="loops-section" id="synthLoopsSection">
+        <div class="loops-head">
+          <span class="strip-label">SYNTH LOOPS</span>
+          <span class="synth-sub" id="synthLoopsCount">frozen audio loops &middot; independent of live synth changes</span>
+        </div>
+        <div class="loops-list" id="synthLoopsList">
+          <div class="loops-empty">No recorded synth loops yet &mdash; draw a melody in Simple Synth or Surge XT and click <b>SAVE LOOP</b>.</div>
+        </div>
+      </section>
+    </div>
 
-    <!-- Recorded Synth Loops (frozen audio loops synced to transport) -->
-    <section class="loops-section" id="synthLoopsSection">
-      <div class="loops-head">
-        <span class="strip-label">SYNTH LOOPS</span>
-        <span class="synth-sub" id="synthLoopsCount">frozen audio loops &middot; independent of live synth changes</span>
-      </div>
-      <div class="loops-list" id="synthLoopsList">
-        <div class="loops-empty">No recorded synth loops yet &mdash; draw a melody in Simple Synth or Surge XT and click <b>SAVE LOOP</b>.</div>
-      </div>
-    </section>
+    <!-- Vocals Page -->
+    <div class="page-scroll" data-page="vocals" hidden>
+      <!-- Vocal Lab (collapsible vocal chopper, distortion & extraction rack) -->
+      <section class="synth-rack vocal-rack" id="vocalRack">
+        <button class="synth-head" id="vocalToggle" aria-expanded="false">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">VOCAL LAB</span>
+          <span class="synth-sub" id="vocalSummary">cut &middot; pitch &middot; distort &middot; crush &middot; gate &middot; send to kit / arrangement</span>
+          <span class="seq-badge" id="vocalBadge" hidden>PLAYING</span>
+        </button>
+        <div class="synth-body vocal-body" id="vocalBody" hidden>
+          <div id="vocalMount"></div>
+        </div>
+      </section>
+    </div>
 
-    <!-- Arrangement View (Ableton-style full-track timeline & recorder) -->
-    <section class="synth-rack arr-rack open" id="arrSection">
-      <button class="synth-head" id="arrToggle" aria-expanded="true">
-        <span class="synth-caret">&#9656;</span>
-        <span class="strip-label">ARRANGEMENT VIEW</span>
-        <span class="synth-sub" id="arrSummary">32 bars &middot; full-track timeline &amp; WAV recorder</span>
-        <span class="seq-badge arr-badge" id="arrStatusBadge" hidden>PLAYING</span>
-      </button>
-      <div class="synth-body arr-body" id="arrBody">
-        <div id="arrMount"></div>
-      </div>
-    </section>
+    <!-- Arrangement Page -->
+    <div class="page-scroll" data-page="arrange" hidden>
+      <!-- Arrangement View (Ableton-style full-track timeline & recorder) -->
+      <section class="synth-rack arr-rack open" id="arrSection">
+        <button class="synth-head" id="arrToggle" aria-expanded="true">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">ARRANGEMENT VIEW</span>
+          <span class="synth-sub" id="arrSummary">32 bars &middot; full-track timeline &amp; WAV recorder</span>
+          <span class="seq-badge arr-badge" id="arrStatusBadge" hidden>PLAYING</span>
+        </button>
+        <div class="synth-body arr-body" id="arrBody">
+          <div id="arrMount"></div>
+        </div>
+      </section>
+    </div>
 
-    <!-- Sample Library Organizer (select active kit & delete collected samples) -->
-    <section class="synth-rack lib-rack" id="sampleLibSection">
-      <button class="synth-head" id="sampleLibToggle" aria-expanded="false">
-        <span class="synth-caret">&#9656;</span>
-        <span class="strip-label">SAMPLE LIBRARY</span>
-        <span class="synth-sub" id="sampleLibSummary">all collected samples &middot; select kit &amp; manage</span>
-      </button>
-      <div class="synth-body lib-body" id="sampleLibBody" hidden>
-        <div id="sampleLibMount"></div>
-      </div>
-    </section>
-
-    <!-- Step Header Ruler -->
-    <div class="grid-header">
+    <!-- Step Header Ruler (Drums Page) -->
+    <div class="grid-header" data-page="drums">
       <div class="track-meta-head">
-        <span>SOUND / PAD</span>
+        <span class="track-meta-title">
+          <span>SOUND / PAD</span>
+          <button type="button" class="btn-mini lib-open-btn" id="openLibraryBtn" title="Select drum sounds from library or delete samples">+ LIBRARY</button>
+        </span>
         <span>MIX &middot; PITCH &middot; DECAY</span>
       </div>
       <div class="step-ruler" id="stepRuler"></div>
     </div>
 
-    <!-- 16-Track Sequencer Grid -->
-    <main class="sequencer" id="sequencer"></main>
+    <!-- 16-Track Sequencer Grid (Drums Page) -->
+    <main class="sequencer" id="sequencer" data-page="drums"></main>
+    </div><!-- /.page-stage -->
 
     <!-- Footer Tips -->
     <footer class="statusbar">
@@ -221,6 +230,23 @@
         <kbd>←</kbd>/<kbd>→</kbd> or <kbd>Tab</kbd> / <b>⇄ Swipe</b> Bar Page
       </span>
     </footer>
+  </div>
+
+  <!-- Sample Library Modal (opened via + LIBRARY on Drums page) -->
+  <div class="lib-modal-backdrop" id="sampleLibModal" hidden>
+    <section class="synth-rack lib-rack open" id="sampleLibSection">
+      <div class="lib-modal-head">
+        <button class="synth-head" id="sampleLibToggle" aria-expanded="true">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">SAMPLE LIBRARY</span>
+          <span class="synth-sub" id="sampleLibSummary">all collected samples &middot; select kit &amp; manage</span>
+        </button>
+        <button type="button" class="btn-mini lib-close-btn" id="sampleLibClose" title="Close Library (Esc)">✕</button>
+      </div>
+      <div class="synth-body lib-body" id="sampleLibBody">
+        <div id="sampleLibMount"></div>
+      </div>
+    </section>
   </div>
 
   <script src="samples.js"></script>

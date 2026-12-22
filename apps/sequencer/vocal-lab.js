@@ -428,6 +428,9 @@
         : 'cut · pitch · distort · crush · gate · send to kit / arrangement';
     }
     if (emptyEl) emptyEl.hidden = Boolean(workBuffer);
+    if (window.__teknoTouchBar && window.__teknoTouchBar.requestSync) {
+      window.__teknoTouchBar.requestSync();
+    }
   }
 
   function syncControlsUI() {
@@ -1020,5 +1023,34 @@
     sendToKit,
     sendToLoop,
     exportWav,
+  };
+  window.__vocalLab = {
+    getTouchBarSound: () => (activePlay ? {
+      id: 'vocal:lab',
+      kind: 'vocal',
+      rawId: 'lab',
+      label: (loadedName || 'Vocal').slice(0, 18),
+      group: 'vocal',
+      mute: fx.vol <= 0.001,
+      vol: Math.max(0, Math.min(1.2, fx.vol / 100)),
+    } : null),
+    setMute: (mute) => {
+      if (mute) {
+        if (fx.vol > 0) fx._prevVol = fx.vol;
+        fx.vol = 0;
+      } else {
+        fx.vol = fx._prevVol || 100;
+      }
+      saveState();
+      syncControlsUI();
+      syncLiveFx();
+    },
+    setVol: (vol) => {
+      fx.vol = Math.round(Math.max(0, Math.min(1.2, Number(vol) || 0)) * 100);
+      if (fx.vol > 0) fx._prevVol = fx.vol;
+      saveState();
+      syncControlsUI();
+      syncLiveFx();
+    },
   };
 })();
