@@ -56,10 +56,12 @@
 
   const allState = loadAllState();
   const instances = {};
+  const seqChangeListeners = new Set();
   function saveAllState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(allState));
     } catch (_) {}
+    seqChangeListeners.forEach((fn) => fn());
   }
 
   function hasAnyNote(seq) {
@@ -426,6 +428,15 @@
     getSeq: (id) => allState[id] || null,
     hasNotes: (id) => Boolean(allState[id] && hasAnyNote(allState[id])),
     isAudible: (id) => Boolean(allState[id] && allState[id].enabled && hasAnyNote(allState[id])),
+    setEnabled: (id, on) => {
+      const seq = allState[id];
+      if (!seq) return;
+      seq.enabled = Boolean(on);
+      if (!seq.enabled && instances[id]) instances[id].stopAll();
+      saveAllState();
+      if (instances[id]) instances[id].syncFromState();
+    },
+    onChange: (fn) => seqChangeListeners.add(fn),
     triggerStep: (id, stepIdx, time, stepDur, customDest = null) => {
       if (instances[id]) instances[id].triggerArrStep(stepIdx, time, stepDur, customDest);
     },

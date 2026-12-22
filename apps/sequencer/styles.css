@@ -80,6 +80,18 @@ html, body {
 .page-tabs .seg-btn {
   padding: 0.24rem 0.65rem;
   letter-spacing: 0.05em;
+  position: relative;
+}
+
+.page-tabs .seg-btn.has-active::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hat);
+  margin-left: 5px;
+  vertical-align: middle;
 }
 
 /* ---------- Top Transport ---------- */
@@ -1107,6 +1119,10 @@ input[type="range"]::-webkit-slider-thumb:hover {
   align-items: center;
   gap: 0.6rem;
   margin-bottom: 0.45rem;
+}
+
+#synthLoopsClearBtn {
+  margin-left: auto;
 }
 
 .loops-list {

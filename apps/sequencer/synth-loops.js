@@ -8,6 +8,7 @@
   const ACTIVE_IDS_KEY = 'tekno_active_loops_v1';
   const listEl = document.getElementById('synthLoopsList');
   const countEl = document.getElementById('synthLoopsCount');
+  const clearAllBtn = document.getElementById('synthLoopsClearBtn');
 
   function saveActiveLoopIds() {
     try {
@@ -216,6 +217,7 @@
   }
 
   function updateCountLabel() {
+    if (clearAllBtn) clearAllBtn.hidden = loops.length === 0;
     if (!countEl) return;
     countEl.textContent =
       loops.length === 0
@@ -708,6 +710,17 @@
     const volInp = row && row.querySelector('[data-vol]');
     if (volInp) volInp.value = String(Math.round(loop.vol * 100));
     notifyChange();
+  }
+
+  if (clearAllBtn) {
+    clearAllBtn.addEventListener('click', () => {
+      const ids = loops.map((l) => l.id);
+      resetInMemoryLoops();
+      ids.forEach((id) => dbDelete(id));
+      saveActiveLoopIds();
+      renderLoops();
+      notifyChange();
+    });
   }
 
   window.__synthLoops = {

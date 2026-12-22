@@ -570,7 +570,40 @@
     const vSound = window.__vocalLab && window.__vocalLab.getTouchBarSound && window.__vocalLab.getTouchBarSound();
     if (vSound) sounds.push(vSound);
 
+    if (window.__synthSeq) {
+      [
+        ['simple', 'Simple Synth'],
+        ['surge', 'Surge XT'],
+      ].forEach(([sid, label]) => {
+        if (window.__synthSeq.hasNotes && window.__synthSeq.hasNotes(sid)) {
+          const seq = window.__synthSeq.getSeq(sid);
+          if (seq && seq.enabled) {
+            sounds.push({
+              id: `synthseq:${sid}`,
+              kind: 'synthseq',
+              rawId: sid,
+              label,
+              group: 'synth',
+              mute: false,
+              vol: 1.0,
+            });
+          }
+        }
+      });
+    }
+
     return sounds;
+  }
+
+  function updateSynthTabBadge() {
+    const synthTab = document.querySelector('#pageTabs [data-page-tab="synth"]');
+    if (!synthTab) return;
+    const hasLoop = Boolean(window.__synthLoops && window.__synthLoops.getLoops().some((l) => !l.mute));
+    const hasSeq = Boolean(
+      window.__synthSeq &&
+      (window.__synthSeq.isAudible('simple') || window.__synthSeq.isAudible('surge'))
+    );
+    synthTab.classList.toggle('has-active', hasLoop || hasSeq);
   }
 
   function pushTouchBarState() {
@@ -2083,6 +2116,9 @@
       } else if (kind === 'vocal' && window.__vocalLab) {
         const cur = window.__vocalLab.getTouchBarSound();
         if (cur) window.__vocalLab.setMute(!cur.mute);
+      } else if (kind === 'synthseq' && window.__synthSeq) {
+        const seq = window.__synthSeq.getSeq(rawId);
+        if (seq) window.__synthSeq.setEnabled(rawId, !seq.enabled);
       }
       pushTouchBarState();
     },
@@ -2172,9 +2208,17 @@
   initPageAndLibraryUI();
   setActivePage('drums');
   setTimeout(() => {
+    const onSynthStateChanged = () => {
+      updateSynthTabBadge();
+      pushTouchBarState();
+    };
     if (window.__synthLoops && window.__synthLoops.onChange) {
-      window.__synthLoops.onChange(pushTouchBarState);
+      window.__synthLoops.onChange(onSynthStateChanged);
     }
+    if (window.__synthSeq && window.__synthSeq.onChange) {
+      window.__synthSeq.onChange(onSynthStateChanged);
+    }
+    updateSynthTabBadge();
     pushTouchBarState();
   }, 0);
 })();
