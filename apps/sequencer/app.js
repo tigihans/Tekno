@@ -673,7 +673,7 @@
     synthTab.classList.toggle('has-active', hasLoop || hasSeq);
   }
 
-  const LIVE_KEYS = 'qwertyuiopasdfghjkzxcvbnm'.split('');
+  const LIVE_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
   let isLiveMode = false;
   const liveModeBtn = document.getElementById('liveModeBtn');
 
@@ -684,7 +684,7 @@
     if (liveModeBtn) liveModeBtn.classList.toggle('active', isLiveMode);
     setStatus(
       isLiveMode
-        ? 'Live Mode ON — press keys (Q–M) to toggle instruments, Touch Bar for Volume & Filter'
+        ? 'Live Mode ON — press number keys (1–9, 0) to toggle instruments, Touch Bar for Volume & Filter'
         : 'Live Mode OFF'
     );
     pushTouchBarState();
