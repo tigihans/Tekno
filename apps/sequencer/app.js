@@ -674,17 +674,105 @@
   }
 
   const LIVE_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+  const LIVE_CODES = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
   let isLiveMode = false;
   const liveModeBtn = document.getElementById('liveModeBtn');
+  const liveTargetVol = {};
+  const activeFades = {};
+  let shiftDownAt = null;
+  let shiftFadeSec = null;
+  let shiftStatusTimer = null;
+
+  function syncTrackRowDOM(tid) {
+    const ts = state.tracks[tid];
+    const row = document.querySelector(`.track-row[data-tid="${tid}"]`);
+    if (!ts || !row) return;
+    row.classList.toggle('muted', ts.mute);
+    row.classList.toggle('fading', Boolean(activeFades[tid]));
+    const muteBtn = row.querySelector('[data-mute]');
+    if (muteBtn) muteBtn.classList.toggle('mute-on', ts.mute);
+    const volInp = row.querySelector('[data-vol]');
+    if (volInp) volInp.value = String(Math.round(ts.vol * 100));
+  }
+
+  function cancelTrackFade(tid) {
+    if (activeFades[tid]) {
+      cancelAnimationFrame(activeFades[tid]);
+      delete activeFades[tid];
+      syncTrackRowDOM(tid);
+    }
+  }
+
+  function startLiveFade(item, durationSec) {
+    const ts = state.tracks[item.id];
+    if (!ts) return;
+    cancelTrackFade(item.id);
+
+    const fadeIn = ts.mute || ts.vol <= 0.001;
+    const targetVol = fadeIn
+      ? (liveTargetVol[item.id] > 0.001 ? liveTargetVol[item.id] : (ts.vol > 0.001 ? ts.vol : 1.0))
+      : 0;
+    const startVol = fadeIn ? 0 : ts.vol;
+
+    if (fadeIn) {
+      liveTargetVol[item.id] = targetVol;
+      ts.mute = false;
+      ts.vol = 0;
+    } else {
+      liveTargetVol[item.id] = startVol;
+    }
+
+    const durMs = Math.max(150, durationSec * 1000);
+    const t0 = performance.now();
+    let lastTbSync = 0;
+    setStatus(
+      fadeIn
+        ? `Fading ${item.label} IN → ${Math.round(targetVol * 100)}% over ${durationSec.toFixed(1)}s`
+        : `Fading ${item.label} OUT → 0% over ${durationSec.toFixed(1)}s`
+    );
+
+    const step = (now) => {
+      const p = Math.min(1, (now - t0) / durMs);
+      ts.vol = startVol + (targetVol - startVol) * p;
+      syncTrackRowDOM(item.id);
+      if (now - lastTbSync > 85) {
+        lastTbSync = now;
+        pushTouchBarState();
+      }
+      if (p < 1) {
+        activeFades[item.id] = requestAnimationFrame(step);
+      } else {
+        delete activeFades[item.id];
+        ts.vol = targetVol;
+        if (!fadeIn) ts.mute = true;
+        syncTrackRowDOM(item.id);
+        saveState();
+        pushTouchBarState();
+      }
+    };
+    activeFades[item.id] = requestAnimationFrame(step);
+    syncTrackRowDOM(item.id);
+    pushTouchBarState();
+  }
+
+  function clearShiftTimer() {
+    shiftDownAt = null;
+    shiftFadeSec = null;
+    if (shiftStatusTimer) {
+      clearInterval(shiftStatusTimer);
+      shiftStatusTimer = null;
+    }
+  }
 
   function setLiveMode(on) {
     isLiveMode = Boolean(on);
+    if (!isLiveMode) clearShiftTimer();
     if (isLiveMode) setActivePage('drums');
     document.body.classList.toggle('live-mode', isLiveMode);
     if (liveModeBtn) liveModeBtn.classList.toggle('active', isLiveMode);
     setStatus(
       isLiveMode
-        ? 'Live Mode ON — press number keys (1–9, 0) to toggle instruments, Touch Bar for Volume & Filter'
+        ? 'Live Mode ON — 1–0: toggle · hold Shift (Ns) + 1–0: fade in/out over Ns · Touch Bar: Vol & Filter'
         : 'Live Mode OFF'
     );
     pushTouchBarState();
@@ -833,7 +921,9 @@
       });
 
       meta.querySelector('[data-vol]').addEventListener('input', (e) => {
+        cancelTrackFade(item.id);
         ts.vol = Number(e.target.value) / 100;
+        if (ts.vol > 0.001) liveTargetVol[item.id] = ts.vol;
         saveState();
         pushTouchBarState();
       });
@@ -985,6 +1075,11 @@
       }
     }
   });
+
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift') clearShiftTimer();
+  });
+  window.addEventListener('blur', clearShiftTimer);
 
   const swingSlider = document.getElementById('swingSlider');
   const swingVal = document.getElementById('swingVal');
@@ -1417,23 +1512,46 @@
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       setLiveMode(!isLiveMode);
+    } else if (isLiveMode && e.key === 'Shift' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector('[data-page="drums"]')?.hidden) {
+      if (shiftDownAt === null) {
+        shiftDownAt = performance.now();
+        shiftFadeSec = null;
+        if (shiftStatusTimer) clearInterval(shiftStatusTimer);
+        shiftStatusTimer = setInterval(() => {
+          if (shiftDownAt === null) return;
+          const sec = ((performance.now() - shiftDownAt) / 1000).toFixed(1);
+          setStatus(`Shift held: ${sec}s — press 1–0 to fade instruments in/out over ${sec}s`);
+        }, 100);
+      }
     } else if (isLiveMode && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector('[data-page="drums"]')?.hidden) {
-      const kIdx = LIVE_KEYS.indexOf(e.key.toLowerCase());
+      const cIdx = LIVE_CODES.indexOf(e.code);
+      const kIdx = cIdx !== -1 ? cIdx : LIVE_KEYS.indexOf(e.key.toLowerCase());
       if (kIdx !== -1) {
         const visible = getVisibleKit();
         const item = visible[kIdx];
         if (item && state.tracks[item.id]) {
           e.preventDefault();
-          const ts = state.tracks[item.id];
-          ts.mute = !ts.mute;
-          const row = document.querySelector(`.track-row[data-tid="${item.id}"]`);
-          if (row) {
-            row.classList.toggle('muted', ts.mute);
-            const btn = row.querySelector('[data-mute]');
-            if (btn) btn.classList.toggle('mute-on', ts.mute);
+          if (e.shiftKey) {
+            if (shiftDownAt === null) shiftDownAt = performance.now();
+            if (shiftFadeSec === null) {
+              shiftFadeSec = Math.max(0.2, (performance.now() - shiftDownAt) / 1000);
+            }
+            if (shiftStatusTimer) {
+              clearInterval(shiftStatusTimer);
+              shiftStatusTimer = null;
+            }
+            startLiveFade(item, shiftFadeSec);
+          } else {
+            cancelTrackFade(item.id);
+            const ts = state.tracks[item.id];
+            ts.mute = !ts.mute;
+            if (!ts.mute && ts.vol <= 0.001) {
+              ts.vol = liveTargetVol[item.id] > 0.001 ? liveTargetVol[item.id] : 0.85;
+            }
+            syncTrackRowDOM(item.id);
+            saveState();
+            selectTouchBarTrack(item.id, false);
           }
-          saveState();
-          selectTouchBarTrack(item.id, false);
         }
       }
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
@@ -1447,6 +1565,11 @@
       }
     }
   });
+
+  document.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift') clearShiftTimer();
+  });
+  window.addEventListener('blur', clearShiftTimer);
 
   // Simple Synth (Ableton Simpler-style: Osc / Filter / Amp+Filter Env / LFO / Global)
   const SYNTH_DEFAULT = {

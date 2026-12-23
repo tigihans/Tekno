@@ -587,6 +587,11 @@ input[type="range"]::-webkit-slider-thumb:hover {
   opacity: 0.42;
 }
 
+.track-row.fading {
+  border-color: var(--click);
+  box-shadow: 0 0 0 1px rgba(62, 224, 156, 0.35) inset;
+}
+
 .track-row.group-sep {
   margin-top: 0.2rem;
 }
