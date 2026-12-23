@@ -673,6 +673,26 @@
     synthTab.classList.toggle('has-active', hasLoop || hasSeq);
   }
 
+  const LIVE_KEYS = 'qwertyuiopasdfghjkzxcvbnm'.split('');
+  let isLiveMode = false;
+  const liveModeBtn = document.getElementById('liveModeBtn');
+
+  function setLiveMode(on) {
+    isLiveMode = Boolean(on);
+    document.body.classList.toggle('live-mode', isLiveMode);
+    if (liveModeBtn) liveModeBtn.classList.toggle('active', isLiveMode);
+    setStatus(
+      isLiveMode
+        ? 'Live Mode ON — press keys (Q–M) to toggle instruments, Touch Bar for Volume & Filter'
+        : 'Live Mode OFF'
+    );
+    pushTouchBarState();
+  }
+
+  if (liveModeBtn) {
+    liveModeBtn.addEventListener('click', () => setLiveMode(!isLiveMode));
+  }
+
   function pushTouchBarState() {
     const visible = getVisibleKit();
     if (!visible.some((t) => t.id === tbSelectedTrackId)) {
@@ -685,6 +705,8 @@
     postTouchBar({
       type: 'syncState',
       playing: isPlaying,
+      liveMode: isLiveMode,
+      filter: Number.isFinite(state.fx.filter) ? state.fx.filter : 96,
       selectedSoundId: tbSelectedSoundId || '',
       sounds,
     });
@@ -695,6 +717,7 @@
     const item = visible.find((t) => t.id === tid) || visible[0];
     if (!item) return;
     tbSelectedTrackId = item.id;
+    tbSelectedSoundId = `drum:${item.id}`;
     document.querySelectorAll('.track-row').forEach((r) => {
       r.classList.toggle('tb-selected', r.dataset.tid === tbSelectedTrackId);
     });
@@ -721,8 +744,9 @@
       return;
     }
     let prevGroup = null;
-    visibleKit.forEach((item) => {
+    visibleKit.forEach((item, idx) => {
       const ts = state.tracks[item.id];
+      const liveKey = idx < LIVE_KEYS.length ? LIVE_KEYS[idx].toUpperCase() : '';
       const row = document.createElement('div');
       row.className =
         `track-row grp-${item.group}` +
@@ -738,6 +762,7 @@
         <button class="pad-trigger" data-audition title="Audition ${item.label}">
           <span class="group-dot"></span>
           <span>${item.label}</span>
+          ${liveKey ? `<span class="live-key-badge" title="Live key: ${liveKey}">${liveKey}</span>` : ''}
         </button>
         <div class="ms-btns">
           <button class="tiny-btn ${ts.mute ? 'mute-on' : ''}" data-mute title="Mute">M</button>
@@ -1041,6 +1066,7 @@
       lbl.textContent = fmt(state.fx[key]);
       applyMasterFx();
       saveState();
+      if (key === 'filter') pushTouchBarState();
     });
   }
 
@@ -1386,6 +1412,28 @@
       if (state.stepsLen === 32) {
         e.preventDefault();
         setBarPage(state.page === 0 ? 1 : 0);
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      setLiveMode(!isLiveMode);
+    } else if (isLiveMode && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const kIdx = LIVE_KEYS.indexOf(e.key.toLowerCase());
+      if (kIdx !== -1) {
+        const visible = getVisibleKit();
+        const item = visible[kIdx];
+        if (item && state.tracks[item.id]) {
+          e.preventDefault();
+          const ts = state.tracks[item.id];
+          ts.mute = !ts.mute;
+          const row = document.querySelector(`.track-row[data-tid="${item.id}"]`);
+          if (row) {
+            row.classList.toggle('muted', ts.mute);
+            const btn = row.querySelector('[data-mute]');
+            if (btn) btn.classList.toggle('mute-on', ts.mute);
+          }
+          saveState();
+          selectTouchBarTrack(item.id, false);
+        }
       }
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
       const idx = Number(e.key) - 1;
@@ -2258,6 +2306,20 @@
       } else if (kind === 'vocal' && window.__vocalLab) {
         window.__vocalLab.setVol(clamped);
       }
+      pushTouchBarState();
+    },
+    setFilter: (val) => {
+      const clamped = Math.max(0, Math.min(100, Number(val) || 0));
+      state.fx.filter = clamped;
+      const el = document.getElementById('fxFilter');
+      const lbl = document.getElementById('fxFilterVal');
+      if (el) el.value = String(Math.round(clamped));
+      if (lbl) {
+        const hz = filterSliderToHz(clamped);
+        lbl.textContent = hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`;
+      }
+      applyMasterFx();
+      saveState();
       pushTouchBarState();
     },
     requestSync: pushTouchBarState,

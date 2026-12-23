@@ -63,6 +63,7 @@ static NSString *const kTBPlay = @"com.tekno.tb.play";
 static NSString *const kTBScrubber = @"com.tekno.tb.scrubber";
 static NSString *const kTBMute = @"com.tekno.tb.mute";
 static NSString *const kTBVolume = @"com.tekno.tb.volume";
+static NSString *const kTBFilter = @"com.tekno.tb.filter";
 
 @interface AppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTouchBarDelegate, NSScrubberDataSource, NSScrubberDelegate, NSScrubberFlowLayoutDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKDownloadDelegate>
 @property (nonatomic, strong) MainWindow *window;
@@ -72,9 +73,11 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
 @property (nonatomic, strong) NSScrubber *scrubber;
 @property (nonatomic, strong) NSButton *muteBtn;
 @property (nonatomic, strong) NSSlider *volSlider;
+@property (nonatomic, strong) NSSlider *filterSlider;
 @property (nonatomic, strong) NSMutableArray<SoundInfo *> *sounds;
 @property (nonatomic, copy) NSString *selectedSoundId;
 @property (nonatomic, assign) BOOL isPlaying;
+@property (nonatomic, assign) double filterValue;
 @end
 
 @implementation AppDelegate
@@ -212,7 +215,7 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
     if (self.customTouchBar) return self.customTouchBar;
     NSTouchBar *bar = [[NSTouchBar alloc] init];
     bar.delegate = self;
-    bar.defaultItemIdentifiers = @[kTBPlay, kTBScrubber, kTBMute, kTBVolume];
+    bar.defaultItemIdentifiers = @[kTBPlay, kTBScrubber, kTBMute, kTBVolume, kTBFilter];
     self.customTouchBar = bar;
     return bar;
 }
@@ -240,7 +243,8 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
         [scrub registerClass:[NSScrubberTextItemView class] forItemIdentifier:@"SoundCell"];
         scrub.translatesAutoresizingMaskIntoConstraints = NO;
         [scrub.heightAnchor constraintEqualToConstant:30].active = YES;
-        [scrub.widthAnchor constraintGreaterThanOrEqualToConstant:260].active = YES;
+        [scrub.widthAnchor constraintGreaterThanOrEqualToConstant:180].active = YES;
+        [scrub.widthAnchor constraintLessThanOrEqualToConstant:250].active = YES;
         self.scrubber = scrub;
         item.view = scrub;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
@@ -249,7 +253,7 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
     if ([identifier isEqualToString:kTBMute]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
         NSButton *btn = [NSButton buttonWithTitle:@"M" target:self action:@selector(onMuteTapped)];
-        [btn.widthAnchor constraintEqualToConstant:42].active = YES;
+        [btn.widthAnchor constraintEqualToConstant:38].active = YES;
         self.muteBtn = btn;
         item.view = btn;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
@@ -257,12 +261,35 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
     }
     if ([identifier isEqualToString:kTBVolume]) {
         NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSTextField *lbl = [NSTextField labelWithString:@"VOL"];
+        lbl.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold];
+        lbl.textColor = [NSColor colorWithWhite:0.75 alpha:1.0];
         NSSlider *slider = [NSSlider sliderWithValue:1.0 minValue:0.0 maxValue:1.2 target:self action:@selector(onVolumeChanged:)];
         slider.continuous = YES;
         slider.translatesAutoresizingMaskIntoConstraints = NO;
-        [slider.widthAnchor constraintEqualToConstant:175].active = YES;
+        [slider.widthAnchor constraintGreaterThanOrEqualToConstant:220].active = YES;
+        NSStackView *stack = [NSStackView stackViewWithViews:@[lbl, slider]];
+        stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        stack.spacing = 6.0;
         self.volSlider = slider;
-        item.view = slider;
+        item.view = stack;
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
+        return item;
+    }
+    if ([identifier isEqualToString:kTBFilter]) {
+        NSCustomTouchBarItem *item = [[NSCustomTouchBarItem alloc] initWithIdentifier:identifier];
+        NSTextField *lbl = [NSTextField labelWithString:@"FLT"];
+        lbl.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold];
+        lbl.textColor = [NSColor colorWithCalibratedRed:1.0 green:0.42 blue:0.17 alpha:1.0];
+        NSSlider *slider = [NSSlider sliderWithValue:96.0 minValue:0.0 maxValue:100.0 target:self action:@selector(onFilterChanged:)];
+        slider.continuous = YES;
+        slider.translatesAutoresizingMaskIntoConstraints = NO;
+        [slider.widthAnchor constraintGreaterThanOrEqualToConstant:220].active = YES;
+        NSStackView *stack = [NSStackView stackViewWithViews:@[lbl, slider]];
+        stack.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+        stack.spacing = 6.0;
+        self.filterSlider = slider;
+        item.view = stack;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshTouchBarUI]; });
         return item;
     }
@@ -300,6 +327,10 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
         if (selected) self.volSlider.doubleValue = selected.vol;
     }
 
+    if (self.filterSlider) {
+        self.filterSlider.doubleValue = self.filterValue;
+    }
+
     if (self.scrubber) {
         [self.scrubber reloadData];
         if (selIdx >= 0) self.scrubber.selectedIndex = selIdx;
@@ -333,6 +364,11 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
         NSString *json = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
         [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setSoundVol(%@[0], %.4f);", json, sel.vol]];
     }
+}
+
+- (void)onFilterChanged:(NSSlider *)sender {
+    self.filterValue = sender.doubleValue;
+    [self evalJS:[NSString stringWithFormat:@"window.__teknoTouchBar && window.__teknoTouchBar.setFilter(%.2f);", self.filterValue]];
 }
 
 #pragma mark - NSScrubber
@@ -628,6 +664,10 @@ static NSString *const kTBVolume = @"com.tekno.tb.volume";
     dispatch_async(dispatch_get_main_queue(), ^{
         if ([type isEqualToString:@"syncState"]) {
             self.isPlaying = [body[@"playing"] boolValue];
+            NSNumber *fltNum = body[@"filter"];
+            if ([fltNum isKindOfClass:[NSNumber class]]) {
+                self.filterValue = fltNum.doubleValue;
+            }
             self.selectedSoundId = [body[@"selectedSoundId"] isKindOfClass:[NSString class]] ? body[@"selectedSoundId"] : @"";
 
             NSArray *rawSounds = body[@"sounds"];

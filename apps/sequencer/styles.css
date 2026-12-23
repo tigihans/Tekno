@@ -591,6 +591,75 @@ input[type="range"]::-webkit-slider-thumb:hover {
   margin-top: 0.2rem;
 }
 
+.btn-live {
+  background: var(--chassis);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.35rem 0.65rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.btn-live:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.btn-live.active {
+  background: rgba(255, 107, 44, 0.2);
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 10px rgba(255, 107, 44, 0.25);
+}
+
+.live-key-badge {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  margin-left: auto;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+body.live-mode .live-key-badge {
+  display: inline-flex;
+}
+
+body.live-mode .grid-header .step-nums,
+body.live-mode .track-row .steps {
+  display: none;
+}
+
+body.live-mode .grid-header {
+  grid-template-columns: 1fr;
+}
+
+body.live-mode .sequencer {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(345px, 1fr));
+  align-content: start;
+  gap: 0.45rem;
+}
+
+body.live-mode .track-row {
+  grid-template-columns: 1fr;
+  margin-top: 0;
+  padding: 0.35rem 0.55rem;
+}
+
 .track-remove-btn {
   color: var(--muted);
   opacity: 0.55;
