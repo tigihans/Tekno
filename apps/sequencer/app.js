@@ -679,6 +679,7 @@
 
   function setLiveMode(on) {
     isLiveMode = Boolean(on);
+    if (isLiveMode) setActivePage('drums');
     document.body.classList.toggle('live-mode', isLiveMode);
     if (liveModeBtn) liveModeBtn.classList.toggle('active', isLiveMode);
     setStatus(
@@ -1416,7 +1417,7 @@
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
       setLiveMode(!isLiveMode);
-    } else if (isLiveMode && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    } else if (isLiveMode && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !document.querySelector('[data-page="drums"]')?.hidden) {
       const kIdx = LIVE_KEYS.indexOf(e.key.toLowerCase());
       if (kIdx !== -1) {
         const visible = getVisibleKit();
@@ -1896,9 +1897,10 @@
     });
     const keyMap = Object.fromEntries(SYNTH_KEYS.map(([k, s]) => [k, s]));
     window.addEventListener('keydown', (e) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT') return;
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+      if (isLiveMode || body.hidden || body.closest('[data-page]')?.hidden) return;
       const s = keyMap[e.key.toLowerCase()];
-      if (s !== undefined && !body.hidden) down(s);
+      if (s !== undefined) down(s);
     });
     window.addEventListener('keyup', (e) => {
       const s = keyMap[e.key.toLowerCase()];

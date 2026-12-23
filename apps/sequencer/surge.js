@@ -168,7 +168,8 @@
   });
   const map = Object.fromEntries(KEYS.map(([k, s]) => [k, s]));
   window.addEventListener('keydown', (e) => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || body.hidden) return;
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (document.body.classList.contains('live-mode') || body.hidden || body.closest('[data-page]')?.hidden) return;
     const s = map[e.key.toLowerCase()]; if (s !== undefined) on(s);
   });
   window.addEventListener('keyup', (e) => { const s = map[e.key.toLowerCase()]; if (s !== undefined) off(s); });
