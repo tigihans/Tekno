@@ -109,6 +109,17 @@
     }
   } catch (_) {}
 
+  const manualShownByBank = {};
+  function getManualShownSet(bankIdx = state.activeBank) {
+    if (!manualShownByBank[bankIdx]) manualShownByBank[bankIdx] = new Set();
+    return manualShownByBank[bankIdx];
+  }
+  function hasStepsInPattern(id, bankIdx = state.activeBank) {
+    const pat = state.bank && state.bank[bankIdx];
+    const row = pat && pat.grid && pat.grid[id];
+    if (!Array.isArray(row)) return false;
+    return row.some((v) => v > 0);
+  }
   function saveSampleOrg() {
     try { localStorage.setItem(SAMPLE_ORG_KEY, JSON.stringify(sampleOrg)); } catch (_) {}
   }
@@ -119,7 +130,7 @@
     return Boolean(sampleOrg.deleted[id]);
   }
   function isSampleInKit(id) {
-    return !sampleOrg.deleted[id] && !sampleOrg.hidden[id];
+    return !sampleOrg.deleted[id] && !sampleOrg.hidden[id] && (hasStepsInPattern(id) || getManualShownSet().has(id));
   }
   function getVisibleKit() {
     return KIT.filter((t) => isSampleInKit(t.id)).map((t) => ({ ...t, group: getEffectiveGroup(t) }));
@@ -503,6 +514,61 @@
     }
   }
 
+  const undoStack = [];
+  const MAX_UNDO = 40;
+  const undoBtn = document.getElementById('undoBtn');
+
+  function updateUndoBtn() {
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+  }
+
+  function snapshotForUndo() {
+    const manual = {};
+    Object.keys(manualShownByBank).forEach((k) => {
+      manual[k] = Array.from(manualShownByBank[k]);
+    });
+    return JSON.stringify({
+      activeBank: state.activeBank,
+      bank: state.bank,
+      tracks: state.tracks,
+      sampleOrg,
+      manual,
+    });
+  }
+
+  function pushUndo() {
+    const snap = snapshotForUndo();
+    if (undoStack.length && undoStack[undoStack.length - 1] === snap) return;
+    undoStack.push(snap);
+    if (undoStack.length > MAX_UNDO) undoStack.shift();
+    updateUndoBtn();
+  }
+
+  function undo() {
+    if (!undoStack.length) return setStatus('Nothing to undo');
+    try {
+      const snap = JSON.parse(undoStack.pop());
+      state.activeBank = snap.activeBank;
+      state.bank = snap.bank.map((p) => ({ ...p, grid: ensureGridTracks(p && p.grid) }));
+      state.tracks = snap.tracks;
+      sampleOrg = snap.sampleOrg;
+      Object.keys(manualShownByBank).forEach((k) => delete manualShownByBank[k]);
+      Object.entries(snap.manual || {}).forEach(([k, arr]) => {
+        manualShownByBank[k] = new Set(arr);
+      });
+      saveState();
+      saveSampleOrg();
+      renderBank();
+      notifyOrgChanged();
+      syncGridFromState();
+      pushTouchBarState();
+      setStatus(`Undid last change (${undoStack.length} step${undoStack.length === 1 ? '' : 's'} left)`);
+    } catch (_) {}
+    updateUndoBtn();
+  }
+
+  if (undoBtn) undoBtn.addEventListener('click', undo);
+
   function renderBank() {
     bankEl.innerHTML = '';
     state.bank.forEach((p, idx) => {
@@ -513,6 +579,7 @@
         state.activeBank = idx;
         saveState();
         renderBank();
+        notifyOrgChanged();
         syncGridFromState();
         setStatus(`Pattern switched to ${p.name}`);
       });
@@ -646,6 +713,13 @@
     if (!visibleKit.some((t) => t.id === tbSelectedTrackId)) {
       tbSelectedTrackId = visibleKit[0] ? visibleKit[0].id : null;
     }
+    if (visibleKit.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'seq-empty';
+      empty.textContent = 'No sounds in this pattern yet — click + LIBRARY to add drum sounds (or ⌘Z to undo).';
+      seqEl.appendChild(empty);
+      return;
+    }
     let prevGroup = null;
     visibleKit.forEach((item) => {
       const ts = state.tracks[item.id];
@@ -687,7 +761,14 @@
       `;
 
       meta.querySelector('[data-remove]').addEventListener('click', () => {
-        window.__tekno.samples.setInKit(item.id, false);
+        pushUndo();
+        const grid = ensureGridTracks(state.bank[state.activeBank].grid);
+        if (grid[item.id]) grid[item.id].fill(0);
+        getManualShownSet().delete(item.id);
+        saveState();
+        notifyOrgChanged();
+        pushTouchBarState();
+        setStatus(`Removed ${item.label} from ${state.bank[state.activeBank].name} (⌘Z to undo)`);
       });
 
       // Audition click & Touch Bar selection
@@ -756,6 +837,7 @@
 
         cell.addEventListener('mousedown', (e) => {
           e.preventDefault();
+          pushUndo();
           const stepIdx = state.page * 16 + col;
           const rowSteps = ensureGridTracks(state.bank[state.activeBank].grid)[item.id];
           const cur = rowSteps[stepIdx] || 0;
@@ -974,6 +1056,7 @@
 
   // Generate Hypnotic Clicks & Bottle Opener Polyrhythm
   document.getElementById('genClicksBtn').addEventListener('click', () => {
+    pushUndo();
     const grid = state.bank[state.activeBank].grid;
     const clickTracks = ['click_sharp', 'click_soft', 'click_short', 'bottle_1', 'bottle_2', 'chrrtt_glitch'];
     const offbeats = [1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15];
@@ -993,14 +1076,18 @@
       });
     });
     saveState();
+    notifyOrgChanged();
     syncGridFromState();
     setStatus('Generated fresh Techno click & bottle-opener groove!');
   });
 
   // Clear / Copy / Paste / Reset
   document.getElementById('clearBtn').addEventListener('click', () => {
+    pushUndo();
     state.bank[state.activeBank].grid = emptyGrid();
+    getManualShownSet().clear();
     saveState();
+    notifyOrgChanged();
     syncGridFromState();
     setStatus(`Cleared ${state.bank[state.activeBank].name}`);
   });
@@ -1013,17 +1100,22 @@
 
   document.getElementById('pastePatBtn').addEventListener('click', () => {
     if (!clipboardGrid) return setStatus('Copy a pattern first');
+    pushUndo();
     state.bank[state.activeBank].grid = ensureGridTracks(JSON.parse(JSON.stringify(clipboardGrid)));
     saveState();
+    notifyOrgChanged();
     syncGridFromState();
     setStatus(`Pasted into ${state.bank[state.activeBank].name}`);
   });
 
   document.getElementById('resetPatBtn').addEventListener('click', () => {
+    pushUndo();
     state.bank = buildFactoryBank();
     state.activeBank = 0;
+    Object.keys(manualShownByBank).forEach((k) => delete manualShownByBank[k]);
     saveState();
     renderBank();
+    notifyOrgChanged();
     syncGridFromState();
     setStatus('Restored factory Techno patterns');
   });
@@ -1270,7 +1362,10 @@
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
-    if (e.code === 'Space') {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      undo();
+    } else if (e.code === 'Space') {
       e.preventDefault();
       if (window.__arrangement && window.__arrangement.isPlaying()) {
         window.__arrangement.stop();
@@ -1298,6 +1393,7 @@
         state.activeBank = idx;
         saveState();
         renderBank();
+        notifyOrgChanged();
         syncGridFromState();
       }
     }
@@ -1886,29 +1982,51 @@
         deleted: isSampleDeleted(t.id),
       })),
       setInKit: (id, on) => {
-        if (on) delete sampleOrg.hidden[id];
-        else sampleOrg.hidden[id] = true;
+        pushUndo();
+        const grid = ensureGridTracks(state.bank[state.activeBank].grid);
+        if (on) {
+          delete sampleOrg.hidden[id];
+          getManualShownSet().add(id);
+        } else {
+          if (grid[id]) grid[id].fill(0);
+          getManualShownSet().delete(id);
+          saveState();
+        }
         saveSampleOrg();
         notifyOrgChanged();
+        pushTouchBarState();
       },
       setAllInKit: (on) => {
+        pushUndo();
+        const grid = ensureGridTracks(state.bank[state.activeBank].grid);
         KIT.forEach((t) => {
           if (isSampleDeleted(t.id)) return;
-          if (on) delete sampleOrg.hidden[t.id];
-          else sampleOrg.hidden[t.id] = true;
+          if (on) {
+            delete sampleOrg.hidden[t.id];
+            getManualShownSet().add(t.id);
+          } else {
+            if (grid[t.id]) grid[t.id].fill(0);
+            getManualShownSet().delete(t.id);
+          }
         });
+        saveState();
         saveSampleOrg();
         notifyOrgChanged();
+        pushTouchBarState();
       },
       deleteSample: (id) => {
+        pushUndo();
         sampleOrg.deleted[id] = true;
         saveSampleOrg();
         notifyOrgChanged();
+        pushTouchBarState();
       },
       restoreDeleted: () => {
+        pushUndo();
         sampleOrg.deleted = {};
         saveSampleOrg();
         notifyOrgChanged();
+        pushTouchBarState();
       },
       cycleGroup: (id) => {
         const item = KIT.find((t) => t.id === id);
