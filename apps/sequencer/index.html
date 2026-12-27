@@ -47,6 +47,7 @@
         </button>
 
         <button class="btn-live" id="liveModeBtn" title="Live Instrument Mode (L) — toggle instruments with keys &amp; hide sequencer grid">LIVE</button>
+        <button class="btn-rec-open" id="openRecBtn" title="Record live audio from Mic, iPhone Continuity Mic, or Audio Interface">● REC</button>
 
         <div class="ctrl-box">
           <label for="bpmInput">BPM</label>
@@ -257,6 +258,23 @@
     </section>
   </div>
 
+  <!-- Live Mic / Audio Recorder Modal -->
+  <div class="lib-modal-backdrop" id="recModal" hidden>
+    <section class="synth-rack lib-rack open" id="recSection">
+      <div class="lib-modal-head">
+        <button class="synth-head" aria-expanded="true">
+          <span class="synth-caret">&#9656;</span>
+          <span class="strip-label">LIVE AUDIO RECORDER</span>
+          <span class="synth-sub">Built-in Mic &middot; iPhone Continuity Mic &middot; USB Audio Interface</span>
+        </button>
+        <button type="button" class="btn-mini lib-close-btn" id="recClose" title="Close Recorder (Esc)">✕</button>
+      </div>
+      <div class="synth-body lib-body">
+        <div id="recMount"></div>
+      </div>
+    </section>
+  </div>
+
   <script src="samples.js"></script>
   <script src="app.js"></script>
   <script src="surge.js"></script>
@@ -266,6 +284,7 @@
   <script src="vocals.js"></script>
   <script src="vocal-lab.js"></script>
   <script src="sample-manager.js"></script>
+  <script src="recorder.js"></script>
   <script src="project.js"></script>
   <script src="midi.js"></script>
 </body>

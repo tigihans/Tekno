@@ -88,6 +88,8 @@ Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-bu
 
 ## Changelog / Fertige Tasks
 
+- **Live Audio Recorder (`● REC` Modal)**: Eingebauter Audio-Recorder (`apps/sequencer/recorder.js`, `index.html`, `styles.css`) mit Eingabegeräte-Auswahl (MacBook-Mikrofon, iPhone Continuity Mic, USB-Audio-Interface), Roh-Aufnahme ohne Browser-DSP (`echoCancellation/noiseSuppression/autoGainControl` aus), Live-Pegelanzeige + Clip-Warnung, optionalem Monitoring, Waveform-Vorschau, Auto-Trim + `-1 dBFS`-Normalisierung sowie direktem Export nach **→ DRUM PAD**, **→ SYNTH LOOP** oder **⬇ WAV**.
+
 - **Arrow-Key Page Switching (`↑`/`↓`), Kick/Bass Punch Bus & Group Targeting**:
   - **Workspace Page Switching (`↑` / `↓`)**: Neben `←` / `→` für Bar-Page `A (1–16)` ↔ `B (17–32)` wechseln `↑` / `↓` jetzt direkt zwischen den Workspace-Seiten (`DRUMS` ↔ `SYNTH` ↔ `VOCALS` ↔ `ARRANGE`).
   - **Kick/Bass Punch Bus**: Eigener `buildKickPunchBus` für die `kick`-Gruppe (Sub-Shelf `+4 dB @ 72 Hz`, Mud-Scoop `-2.5 dB @ 230 Hz`, Transient-Smack `+2.8 dB @ 2.4 kHz`, 2×-Oversampled Soft-Clipper) sowie `20 ms`-Attack am Master-Kompressor (Live & Offline-WAV-Export), damit Kick- und Bass-Transienten deutlich härter durchkommen.
