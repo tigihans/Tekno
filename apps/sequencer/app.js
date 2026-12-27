@@ -201,6 +201,7 @@
   let buffers = {};
   let masterFilter = null;
   let driveNode = null;
+  let kickBus = null;
   let delayNode = null;
   let delayFeedback = null;
   let delayWet = null;
@@ -245,6 +246,50 @@
     return buf;
   }
 
+  function makeSoftClipCurve(drive = 1.45) {
+    const n = 2048;
+    const curve = new Float32Array(n);
+    const norm = Math.tanh(drive);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / n - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
+    }
+    return curve;
+  }
+
+  function buildKickPunchBus(ctx, dest) {
+    const inGain = ctx.createGain();
+    inGain.gain.value = 1.12;
+
+    const subShelf = ctx.createBiquadFilter();
+    subShelf.type = 'lowshelf';
+    subShelf.frequency.value = 72;
+    subShelf.gain.value = 4.0;
+
+    const mudCut = ctx.createBiquadFilter();
+    mudCut.type = 'peaking';
+    mudCut.frequency.value = 230;
+    mudCut.Q.value = 1.2;
+    mudCut.gain.value = -2.5;
+
+    const smackPeak = ctx.createBiquadFilter();
+    smackPeak.type = 'peaking';
+    smackPeak.frequency.value = 2400;
+    smackPeak.Q.value = 1.0;
+    smackPeak.gain.value = 2.8;
+
+    const softClip = ctx.createWaveShaper();
+    softClip.curve = makeSoftClipCurve(1.45);
+    softClip.oversample = '2x';
+
+    inGain.connect(subShelf);
+    subShelf.connect(mudCut);
+    mudCut.connect(smackPeak);
+    smackPeak.connect(softClip);
+    softClip.connect(dest);
+    return inGain;
+  }
+
   function filterSliderToHz(val) {
     return 180 * Math.pow(100, val / 100); // 180 Hz -> 18,000 Hz
   }
@@ -261,13 +306,14 @@
 
     driveNode = audioCtx.createWaveShaper();
     driveNode.oversample = '2x';
+    kickBus = buildKickPunchBus(audioCtx, driveNode);
 
     const comp = audioCtx.createDynamicsCompressor();
-    comp.threshold.value = -8;
-    comp.knee.value = 12;
-    comp.ratio.value = 6;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.12;
+    comp.threshold.value = -10;
+    comp.knee.value = 6;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.020;
+    comp.release.value = 0.10;
 
     masterGain = audioCtx.createGain();
 
@@ -370,7 +416,8 @@
       g.gain.value = peak;
     }
 
-    const dstDry = nodes ? nodes.drive : driveNode;
+    const isKick = getEffectiveGroup(kitItem) === 'kick';
+    const dstDry = isKick ? (nodes ? nodes.kickBus : kickBus) : (nodes ? nodes.drive : driveNode);
     const dstDly = nodes ? nodes.delay : delayNode;
     const dstRev = nodes ? nodes.reverb : reverbConvolver;
 
@@ -683,6 +730,117 @@
   let shiftFadeSec = null;
   let shiftStatusTimer = null;
 
+  let targetedGroup = null;
+  const groupTargetBarEl = document.getElementById('groupTargetBar');
+
+  function getTargetedTracks(group) {
+    if (!group) return [];
+    return getVisibleKit().filter((t) => t.group === group);
+  }
+
+  function syncGroupTargetHighlights() {
+    document.querySelectorAll('.track-row').forEach((r) => {
+      const tid = r.dataset.tid;
+      const item = KIT.find((t) => t.id === tid);
+      const grp = item ? getEffectiveGroup(item) : null;
+      r.classList.toggle('grp-targeted', Boolean(targetedGroup && grp === targetedGroup));
+    });
+  }
+
+  function setTargetedGroup(group) {
+    targetedGroup = targetedGroup === group ? null : group;
+    renderGroupTargetBar();
+    syncGroupTargetHighlights();
+    if (targetedGroup) {
+      const count = getTargetedTracks(targetedGroup).length;
+      setStatus(`Group target: ${targetedGroup.toUpperCase()} (${count} active) — M/S/D/R, Vol, Pitch & Decay linked`);
+    } else {
+      setStatus('Group target cleared');
+    }
+  }
+
+  function renderGroupTargetBar() {
+    if (!groupTargetBarEl) return;
+    const visible = getVisibleKit();
+    const counts = {};
+    GROUPS_ORDER.forEach((g) => { counts[g] = 0; });
+    visible.forEach((t) => { counts[t.group] = (counts[t.group] || 0) + 1; });
+
+    if (targetedGroup && !counts[targetedGroup]) targetedGroup = null;
+
+    const availableGroups = GROUPS_ORDER.filter((g) => counts[g] > 0);
+    if (availableGroups.length === 0) {
+      groupTargetBarEl.hidden = true;
+      return;
+    }
+    groupTargetBarEl.hidden = false;
+
+    const pillsHtml = availableGroups
+      .map(
+        (g) =>
+          `<button type="button" class="gt-pill grp-${g}${targetedGroup === g ? ' active' : ''}" data-gt-group="${g}" title="Target all active ${g.toUpperCase()} tracks (${counts[g]})">` +
+          `${g.toUpperCase()} <span class="gt-count">${counts[g]}</span></button>`
+      )
+      .join('');
+
+    const tTracks = targetedGroup ? getTargetedTracks(targetedGroup) : [];
+    const allMuted = tTracks.length > 0 && tTracks.every((t) => state.tracks[t.id]?.mute);
+    const allSolo = tTracks.length > 0 && tTracks.every((t) => state.tracks[t.id]?.solo);
+
+    const actionsHtml = targetedGroup
+      ? `<div class="gt-actions">
+          <button type="button" class="tiny-btn ${allMuted ? 'mute-on' : ''}" data-gt-mute title="Mute/Unmute all ${targetedGroup.toUpperCase()}">M</button>
+          <button type="button" class="tiny-btn ${allSolo ? 'solo-on' : ''}" data-gt-solo title="Solo/Unsolo all ${targetedGroup.toUpperCase()}">S</button>
+          <button type="button" class="btn-mini" data-gt-clear title="Clear group target">OFF</button>
+        </div>`
+      : `<span class="gt-hint">click group or colored dot to link all active tracks of that kind</span>`;
+
+    groupTargetBarEl.innerHTML = `
+      <span class="strip-label">TARGET</span>
+      <div class="gt-pills">${pillsHtml}</div>
+      ${actionsHtml}
+    `;
+
+    groupTargetBarEl.querySelectorAll('[data-gt-group]').forEach((btn) => {
+      btn.addEventListener('click', () => setTargetedGroup(btn.dataset.gtGroup));
+    });
+    const gtMute = groupTargetBarEl.querySelector('[data-gt-mute]');
+    if (gtMute) {
+      gtMute.addEventListener('click', () => {
+        const nextMute = !allMuted;
+        tTracks.forEach((t) => {
+          if (state.tracks[t.id]) {
+            cancelTrackFade(t.id);
+            state.tracks[t.id].mute = nextMute;
+            syncTrackRowDOM(t.id);
+          }
+        });
+        saveState();
+        pushTouchBarState();
+        renderGroupTargetBar();
+      });
+    }
+    const gtSolo = groupTargetBarEl.querySelector('[data-gt-solo]');
+    if (gtSolo) {
+      gtSolo.addEventListener('click', () => {
+        const nextSolo = !allSolo;
+        tTracks.forEach((t) => {
+          if (state.tracks[t.id]) {
+            state.tracks[t.id].solo = nextSolo;
+            syncTrackRowDOM(t.id);
+          }
+        });
+        saveState();
+        pushTouchBarState();
+        renderGroupTargetBar();
+      });
+    }
+    const gtClear = groupTargetBarEl.querySelector('[data-gt-clear]');
+    if (gtClear) {
+      gtClear.addEventListener('click', () => setTargetedGroup(null));
+    }
+  }
+
   function syncTrackRowDOM(tid) {
     const ts = state.tracks[tid];
     const row = document.querySelector(`.track-row[data-tid="${tid}"]`);
@@ -691,8 +849,23 @@
     row.classList.toggle('fading', Boolean(activeFades[tid]));
     const muteBtn = row.querySelector('[data-mute]');
     if (muteBtn) muteBtn.classList.toggle('mute-on', ts.mute);
+    const soloBtn = row.querySelector('[data-solo]');
+    if (soloBtn) soloBtn.classList.toggle('solo-on', ts.solo);
+    const dlyBtn = row.querySelector('[data-dly]');
+    if (dlyBtn) dlyBtn.classList.toggle('fx-on', ts.delayOn);
+    const revBtn = row.querySelector('[data-rev]');
+    if (revBtn) revBtn.classList.toggle('rev-on', ts.revOn);
     const volInp = row.querySelector('[data-vol]');
     if (volInp) volInp.value = String(Math.round(ts.vol * 100));
+    const pitchInp = row.querySelector('[data-pitch]');
+    if (pitchInp) pitchInp.value = String(ts.pitch);
+    const pitchLbl = row.querySelector('[data-pitch-lbl]');
+    if (pitchLbl) pitchLbl.textContent = (ts.pitch >= 0 ? '+' : '') + ts.pitch + 'st';
+    const decayVal = ts.decay !== undefined ? ts.decay : 100;
+    const decayInp = row.querySelector('[data-decay]');
+    if (decayInp) decayInp.value = String(decayVal);
+    const decayLbl = row.querySelector('[data-decay-lbl]');
+    if (decayLbl) decayLbl.textContent = decayVal < 100 ? decayVal + '%' : 'FULL';
   }
 
   function cancelTrackFade(tid) {
@@ -822,6 +995,7 @@
   function renderSequencer() {
     seqEl.innerHTML = '';
     const visibleKit = getVisibleKit();
+    renderGroupTargetBar();
     if (!visibleKit.some((t) => t.id === tbSelectedTrackId)) {
       tbSelectedTrackId = visibleKit[0] ? visibleKit[0].id : null;
     }
@@ -840,6 +1014,7 @@
       row.className =
         `track-row grp-${item.group}` +
         (ts.mute ? ' muted' : '') +
+        (targetedGroup === item.group ? ' grp-targeted' : '') +
         (item.id === tbSelectedTrackId ? ' tb-selected' : '') +
         (prevGroup && prevGroup !== item.group ? ' group-sep' : '');
       row.dataset.tid = item.id;
@@ -885,7 +1060,12 @@
         setStatus(`Removed ${item.label} from ${state.bank[state.activeBank].name} (⌘Z to undo)`);
       });
 
-      // Audition click & Touch Bar selection
+      // Audition click & Touch Bar selection (clicking group dot toggles group target)
+      meta.querySelector('.group-dot').addEventListener('click', (e) => {
+        e.stopPropagation();
+        setTargetedGroup(item.group);
+      });
+
       meta.querySelector('[data-audition]').addEventListener('click', async () => {
         selectTouchBarTrack(item.id, false);
         await ensureAudio();
@@ -893,52 +1073,81 @@
         flashPad(item.id);
       });
 
-      meta.querySelector('[data-mute]').addEventListener('click', (e) => {
-        ts.mute = !ts.mute;
-        e.currentTarget.classList.toggle('mute-on', ts.mute);
-        row.classList.toggle('muted', ts.mute);
+      const applyGroupBool = (prop, nextVal) => {
+        if (targetedGroup === item.group) {
+          getTargetedTracks(item.group).forEach((t) => {
+            if (state.tracks[t.id]) {
+              state.tracks[t.id][prop] = nextVal;
+              syncTrackRowDOM(t.id);
+            }
+          });
+          renderGroupTargetBar();
+        } else {
+          ts[prop] = nextVal;
+          syncTrackRowDOM(item.id);
+        }
+      };
+
+      const applyGroupDelta = (prop, delta, min, max, fallback = 0) => {
+        if (targetedGroup !== item.group) return;
+        getTargetedTracks(item.group).forEach((t) => {
+          if (t.id === item.id || !state.tracks[t.id]) return;
+          const cur = state.tracks[t.id][prop] !== undefined ? state.tracks[t.id][prop] : fallback;
+          state.tracks[t.id][prop] = Math.max(min, Math.min(max, cur + delta));
+          if (prop === 'vol' && state.tracks[t.id].vol > 0.001) {
+            liveTargetVol[t.id] = state.tracks[t.id].vol;
+          }
+          syncTrackRowDOM(t.id);
+        });
+      };
+
+      meta.querySelector('[data-mute]').addEventListener('click', () => {
+        applyGroupBool('mute', !ts.mute);
         saveState();
         pushTouchBarState();
       });
 
-      meta.querySelector('[data-solo]').addEventListener('click', (e) => {
-        ts.solo = !ts.solo;
-        e.currentTarget.classList.toggle('solo-on', ts.solo);
+      meta.querySelector('[data-solo]').addEventListener('click', () => {
+        applyGroupBool('solo', !ts.solo);
         saveState();
         pushTouchBarState();
       });
 
-      meta.querySelector('[data-dly]').addEventListener('click', (e) => {
-        ts.delayOn = !ts.delayOn;
-        e.currentTarget.classList.toggle('fx-on', ts.delayOn);
+      meta.querySelector('[data-dly]').addEventListener('click', () => {
+        applyGroupBool('delayOn', !ts.delayOn);
         saveState();
       });
 
-      meta.querySelector('[data-rev]').addEventListener('click', (e) => {
-        ts.revOn = !ts.revOn;
-        e.currentTarget.classList.toggle('rev-on', ts.revOn);
+      meta.querySelector('[data-rev]').addEventListener('click', () => {
+        applyGroupBool('revOn', !ts.revOn);
         saveState();
       });
 
       meta.querySelector('[data-vol]').addEventListener('input', (e) => {
         cancelTrackFade(item.id);
+        const prev = ts.vol;
         ts.vol = Number(e.target.value) / 100;
         if (ts.vol > 0.001) liveTargetVol[item.id] = ts.vol;
+        applyGroupDelta('vol', ts.vol - prev, 0, 1.2, 1.0);
         saveState();
         pushTouchBarState();
       });
 
       const pLbl = meta.querySelector('[data-pitch-lbl]');
       meta.querySelector('[data-pitch]').addEventListener('input', (e) => {
+        const prev = ts.pitch || 0;
         ts.pitch = Number(e.target.value);
         pLbl.textContent = (ts.pitch >= 0 ? '+' : '') + ts.pitch + 'st';
+        applyGroupDelta('pitch', ts.pitch - prev, -12, 12, 0);
         saveState();
       });
 
       const dLbl = meta.querySelector('[data-decay-lbl]');
       meta.querySelector('[data-decay]').addEventListener('input', (e) => {
+        const prev = ts.decay !== undefined ? ts.decay : 100;
         ts.decay = Number(e.target.value);
         dLbl.textContent = ts.decay < 100 ? ts.decay + '%' : 'FULL';
+        applyGroupDelta('decay', ts.decay - prev, 5, 100, 100);
         saveState();
       });
 
@@ -1288,10 +1497,14 @@
     const oDrive = off.createWaveShaper();
     oDrive.curve = makeDriveCurve(state.fx.drive);
     oDrive.oversample = '2x';
+    const oKickBus = buildKickPunchBus(off, oDrive);
 
     const oComp = off.createDynamicsCompressor();
-    oComp.threshold.value = -8;
-    oComp.ratio.value = 6;
+    oComp.threshold.value = -10;
+    oComp.knee.value = 6;
+    oComp.ratio.value = 4;
+    oComp.attack.value = 0.020;
+    oComp.release.value = 0.10;
 
     const oMaster = off.createGain();
     oMaster.gain.value = state.fx.master / 100;
@@ -1323,7 +1536,7 @@
     oComp.connect(oMaster);
     oMaster.connect(off.destination);
 
-    return { drive: oDrive, delay: oDelay, reverb: oRev };
+    return { drive: oDrive, kickBus: oKickBus, delay: oDelay, reverb: oRev };
   }
 
   // Live master stereo recorder
@@ -1504,6 +1717,13 @@
         e.preventDefault();
         setBarPage(1);
       }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      const idx = PAGES_ORDER.indexOf(activeWorkspacePage);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = PAGES_ORDER[(idx + step + PAGES_ORDER.length) % PAGES_ORDER.length];
+      setActivePage(next);
+      setStatus(`Page: ${next.toUpperCase()}`);
     } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'Tab') {
       if (state.stepsLen === 32) {
         e.preventDefault();
@@ -2450,8 +2670,12 @@
     requestSync: pushTouchBarState,
   };
 
+  const PAGES_ORDER = ['drums', 'synth', 'vocals', 'arrange'];
+  let activeWorkspacePage = 'drums';
+
   function setActivePage(page) {
-    const target = ['drums', 'synth', 'vocals', 'arrange'].includes(page) ? page : 'drums';
+    const target = PAGES_ORDER.includes(page) ? page : 'drums';
+    activeWorkspacePage = target;
     document.querySelectorAll('[data-page]').forEach((el) => {
       el.hidden = el.dataset.page !== target;
     });

@@ -88,6 +88,11 @@ Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-bu
 
 ## Changelog / Fertige Tasks
 
+- **Arrow-Key Page Switching (`↑`/`↓`), Kick/Bass Punch Bus & Group Targeting**:
+  - **Workspace Page Switching (`↑` / `↓`)**: Neben `←` / `→` für Bar-Page `A (1–16)` ↔ `B (17–32)` wechseln `↑` / `↓` jetzt direkt zwischen den Workspace-Seiten (`DRUMS` ↔ `SYNTH` ↔ `VOCALS` ↔ `ARRANGE`).
+  - **Kick/Bass Punch Bus**: Eigener `buildKickPunchBus` für die `kick`-Gruppe (Sub-Shelf `+4 dB @ 72 Hz`, Mud-Scoop `-2.5 dB @ 230 Hz`, Transient-Smack `+2.8 dB @ 2.4 kHz`, 2×-Oversampled Soft-Clipper) sowie `20 ms`-Attack am Master-Kompressor (Live & Offline-WAV-Export), damit Kick- und Bass-Transienten deutlich härter durchkommen.
+  - **Group Targeting (`TARGET` Bar & Colored Dot)**: Neue `TARGET`-Leiste im Drum-Sequencer (oder Klick auf den farbigen Group-Dot einer Spur) verknüpft alle aktiven Tracks derselben Gruppe (`KICK`, `PERC`, `HAT`, `CLICK`), sodass `M`/`S`/`D`/`R` sowie `VOL`/`PITCH`/`DECAY` gemeinsam angepasst werden können (`apps/sequencer/app.js`, `index.html`, `styles.css`).
+
 - **Live Mode Shift-Timed Fade (`Shift` + `1–0`)**: Im **LIVE**-Modus (`L` oder `LIVE`-Button) definiert die Haltedauer von `Shift` (in Sekunden) vor dem Drücken einer oder mehrerer Zifferntasten (`1–9, 0`) die Fade-Dauer: Ausgeschaltete Kanäle blenden gemeinsam stufenlos auf ihre definierte Lautstärke ein, eingeschaltete Kanäle blenden stufenlos bis auf `0` aus (`apps/sequencer/app.js`, `styles.css`).
 
 - **Live Performance Mode (`LIVE` / `L`) & Touch Bar Volume + Filter**: Neuer `LIVE`-Modus in der Transport-Leiste (Taste `L`), der das Step-Sequencer-Grid ausblendet und sichtbare Instrumente kompakt als Live-Pads mit Tastatur-Badges (`1–9`, `0`) darstellt — gleichzeitiges Drücken mehrerer Zahlentasten schaltet alle zugehörigen Instrumente sofort gemeinsam stumm/aktiv und wählt das Instrument direkt für die Touch Bar aus (Simple-Synth- und Surge-XT-Keyboards sind im Live-Modus sowie bei versteckter Synth-Seite deaktiviert; Bank-Umschaltung `1–7` greift nur außerhalb des Live-Modus). Die macOS Touch Bar (`native/touchbar-app/TEknoTouchBar.m`, neu gebaut nach `~/Desktop/TEkno Sequencer.app`) bietet jetzt breite, komfortable `VOL`- und `FLT`-Slider für Instrument-Lautstärke und Master-Filter.
