@@ -1112,9 +1112,7 @@
     sendToKit,
     sendToLoop,
     exportWav,
-  };
-  window.__vocalLab = {
-    getTouchBarSound: () => (activePlay ? {
+    getTouchBarSound: () => ((activePlay || nativePlaying) ? {
       id: 'vocal:lab',
       kind: 'vocal',
       rawId: 'lab',
@@ -1130,14 +1128,14 @@
       } else {
         fx.vol = fx._prevVol || 100;
       }
-      saveState();
+      saveFxState();
       syncControlsUI();
       syncLiveFx();
     },
     setVol: (vol) => {
       fx.vol = Math.round(Math.max(0, Math.min(1.2, Number(vol) || 0)) * 100);
       if (fx.vol > 0) fx._prevVol = fx.vol;
-      saveState();
+      saveFxState();
       syncControlsUI();
       syncLiveFx();
     },

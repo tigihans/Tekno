@@ -12,9 +12,9 @@ static juce::var ObjCToJuceVar(id obj) {
     if (!obj || obj == [NSNull null]) return juce::var();
     if ([obj isKindOfClass:[NSNumber class]]) {
         NSNumber *num = (NSNumber *)obj;
-        const char *type = [num objCType];
-        if (strcmp(type, @encode(BOOL)) == 0 || strcmp(type, "c") == 0)
+        if (CFGetTypeID((__bridge CFTypeRef)num) == CFBooleanGetTypeID())
             return juce::var([num boolValue]);
+        const char *type = [num objCType];
         if (strcmp(type, @encode(double)) == 0 || strcmp(type, @encode(float)) == 0)
             return juce::var([num doubleValue]);
         return juce::var((juce::int64)[num longLongValue]);
@@ -204,6 +204,8 @@ static NSString *const kTBFilter = @"com.tekno.tb.filter";
 @property (nonatomic, copy) NSString *selectedSoundId;
 @property (nonatomic, assign) BOOL isPlaying;
 @property (nonatomic, assign) double filterValue;
+@property (nonatomic, assign) BOOL smokeWebView;
+@property (nonatomic, assign) BOOL smokeStarted;
 @end
 
 @implementation AppDelegate
@@ -280,6 +282,9 @@ static NSString *const kTBFilter = @"com.tekno.tb.filter";
     self.sounds = [NSMutableArray array];
     self.selectedSoundId = @"";
 
+    NSArray<NSString *> *args = [NSProcessInfo processInfo].arguments;
+    self.smokeWebView = [args containsObject:@"--smoke-webview"];
+
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
 
     self.audioSchemeHandler = [[TeknoAudioSchemeHandler alloc] init];
@@ -291,6 +296,17 @@ static NSString *const kTBFilter = @"com.tekno.tb.filter";
     [config.userContentController addScriptMessageHandler:self name:@"teknoEngine"];
     config.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     [config.preferences setValue:@YES forKey:@"allowFileAccessFromFileURLs"];
+
+    if (self.smokeWebView) {
+        NSString *errTrap =
+            @"window.__smokeErrors = [];"
+            @"window.addEventListener('error', (e) => window.__smokeErrors.push('error: ' + (e.message || String(e))));"
+            @"window.addEventListener('unhandledrejection', (e) => window.__smokeErrors.push('rejection: ' + (e.reason && e.reason.message || String(e.reason))));";
+        WKUserScript *script = [[WKUserScript alloc] initWithSource:errTrap
+                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                   forMainFrameOnly:YES];
+        [config.userContentController addUserScript:script];
+    }
 
     self.window = [[MainWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1360, 880)
                                                 styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable)
@@ -327,7 +343,14 @@ static NSString *const kTBFilter = @"com.tekno.tb.filter";
                                                      userInfo:nil
                                                       repeats:YES];
 
-    NSArray<NSString *> *args = [NSProcessInfo processInfo].arguments;
+    if (self.smokeWebView) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            fprintf(stderr, "WEBVIEW_E2E_FAIL: timeout\n");
+            fflush(stderr);
+            exit(1);
+        });
+    }
+
     NSUInteger urlFlagIdx = [args indexOfObject:@"--url"];
     if (urlFlagIdx != NSNotFound && urlFlagIdx + 1 < args.count) {
         NSURL *url = [NSURL URLWithString:args[urlFlagIdx + 1]];
@@ -891,9 +914,86 @@ static NSString *const kTBFilter = @"com.tekno.tb.filter";
 
 #pragma mark - WKNavigationDelegate & WKDownloadDelegate
 
+- (void)runSmokeWebViewTest {
+    NSString *js =
+        @"const report = { errors: [] };"
+        @"try {"
+        @"  report.isNative = Boolean(window.__teknoEngine && window.__teknoEngine.isNative);"
+        @"  if (!report.isNative) throw new Error('teknoEngine.isNative is false');"
+        @"  await window.__tekno.ensureAudio();"
+        @"  report.ensureAudioOk = true;"
+        @"  const sInit = await window.__teknoEngine.invoke('surge.init', {});"
+        @"  report.surgePatchCount = sInit.patchCount;"
+        @"  report.surgeParamCount = Object.keys(sInit.params || {}).length;"
+        @"  const sParam = await window.__teknoEngine.invoke('surge.setParam', { name: 'Filter 1 Cutoff', index: 0, value01: 0.72 });"
+        @"  report.surgeSetParamOk = Boolean(sParam.ok);"
+        @"  const sParamBad = await window.__teknoEngine.invoke('surge.setParam', { name: 'Filter 1 Cutoff', index: -1, value01: 0.48 });"
+        @"  report.surgeSetParamByNameOk = Boolean(sParamBad.ok);"
+        @"  const pat = await window.__teknoEngine.invoke('export.patternWav', { totalSteps: 64 });"
+        @"  report.patternBlobUrl = pat.blobUrl;"
+        @"  const patBlob = await window.__teknoEngine.fetchWavBlob(pat.blobUrl);"
+        @"  report.fetchWavBlobBytes = patBlob.size;"
+        @"  const patBuf = await window.__teknoEngine.fetchAudioBuffer(pat.blobUrl, 48000);"
+        @"  report.fetchAudioBufferFrames = patBuf.length;"
+        @"  report.fetchAudioBufferSR = patBuf.sampleRate;"
+        @"  const grid = Array.from({ length: 13 }, () => new Array(32).fill(0));"
+        @"  grid[0][0] = 2; grid[3][4] = 1; grid[7][8] = 2; grid[10][12] = 1;"
+        @"  const simp = await window.__teknoEngine.invoke('synthSeq.renderLoop', { id: 'simple', length: 16, gate: 65, grid, bpm: 132 });"
+        @"  const simpBuf = await window.__teknoEngine.fetchAudioBuffer(simp.blobUrl, 48000);"
+        @"  report.simpleLoopFrames = simpBuf.length;"
+        @"  const srg = await window.__teknoEngine.invoke('synthSeq.renderLoop', { id: 'surge', length: 16, gate: 65, grid, bpm: 132 });"
+        @"  const srgBuf = await window.__teknoEngine.fetchAudioBuffer(srg.blobUrl, 48000);"
+        @"  report.surgeLoopFrames = srgBuf.length;"
+        @"  const devs = await window.__teknoEngine.invoke('recorder.listDevices', {});"
+        @"  report.recorderDevices = (devs.devices || []).length;"
+        @"  report.vocalLabOk = Boolean(window.__vocalLab && typeof window.__vocalLab.getState === 'function' && typeof window.__vocalLab.getTouchBarSound === 'function');"
+        @"  window.__vocalLab.setMute(true); window.__vocalLab.setMute(false); window.__vocalLab.setVol(0.8);"
+        @"  report.vocalLabMutateOk = true;"
+        @"  report.runtimeErrors = window.__smokeErrors || [];"
+        @"  report.ok = report.isNative && report.ensureAudioOk && report.surgePatchCount > 0 && report.surgeSetParamOk && report.surgeSetParamByNameOk && report.fetchWavBlobBytes > 44 && report.fetchAudioBufferFrames > 0 && report.simpleLoopFrames > 0 && report.surgeLoopFrames > 0 && report.vocalLabOk && report.vocalLabMutateOk && report.runtimeErrors.length === 0;"
+        @"} catch (err) {"
+        @"  report.ok = false;"
+        @"  report.fatal = (err && err.stack) ? err.stack : String(err);"
+        @"  report.runtimeErrors = window.__smokeErrors || [];"
+        @"}"
+        @"return JSON.stringify(report);";
+
+    [self.webView callAsyncJavaScript:js
+                            arguments:nil
+                              inFrame:nil
+                       inContentWorld:[WKContentWorld pageWorld]
+                    completionHandler:^(id result, NSError *error) {
+        if (error) {
+            fprintf(stderr, "WEBVIEW_E2E_FAIL: %s\n", error.localizedDescription.UTF8String);
+            fflush(stderr);
+            exit(1);
+        }
+        NSString *json = [result isKindOfClass:[NSString class]] ? result : @"{}";
+        printf("%s\n", json.UTF8String);
+        NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        BOOL ok = [parsed[@"ok"] boolValue];
+        if (ok) {
+            printf("WEBVIEW_E2E_OK\n");
+            fflush(stdout);
+            exit(0);
+        } else {
+            fprintf(stderr, "WEBVIEW_E2E_FAIL\n");
+            fflush(stderr);
+            exit(1);
+        }
+    }];
+}
+
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     AttachTouchBarRecursively(self.webView, [self makeAppTouchBar]);
     [self evalJS:@"window.__teknoTouchBar && window.__teknoTouchBar.requestSync();"];
+    if (self.smokeWebView && !self.smokeStarted) {
+        self.smokeStarted = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self runSmokeWebViewTest];
+        });
+    }
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction preferences:(WKWebpagePreferences *)preferences decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {

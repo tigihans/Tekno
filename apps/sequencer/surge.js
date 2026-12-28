@@ -197,7 +197,7 @@
           const value01 = Number(inp.value) / 1000;
           if (isNative) {
             nativeParamValues[name] = value01;
-            engine.send('surge.setParam', { name, index: idx, value01 });
+            engine.send('surge.setParam', { name, index: -1, value01 });
           } else {
             call('surge_set_param01', null, [idx, value01]);
           }
@@ -403,7 +403,7 @@
             if (Number.isFinite(saved.params[name])) {
               const value01 = Math.max(0, Math.min(1, saved.params[name]));
               nativeParamValues[name] = value01;
-              engine.send('surge.setParam', { name, index: idx, value01 });
+              engine.send('surge.setParam', { name, index: -1, value01 });
             }
           });
         }

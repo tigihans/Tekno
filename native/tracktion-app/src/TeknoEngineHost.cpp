@@ -1162,18 +1162,26 @@ juce::var TeknoEngineHost::cmdSamplesRegister(const juce::var& p) {
     sample->defaultRev = static_cast<float>(getNumProp(p, "rev", 0.0));
     samples_[id] = sample;
 
-    DrumTrackParam tp = tracks_[id];
-    tp.id = id;
-    tp.group = sample->group;
-    tp.choke = sample->choke;
-    tp.defaultDelay = sample->defaultDelay;
-    tp.defaultRev = sample->defaultRev;
-    tp.vol = sample->defaultVol;
-    tp.pitch = sample->defaultPitch;
-    tp.delayOn = sample->defaultDelay > 0.14f;
-    tp.revOn = sample->defaultRev > 0.18f;
-    tp.inKit = true;
-    tracks_[id] = tp;
+    auto it = tracks_.find(id);
+    if (it == tracks_.end()) {
+        DrumTrackParam tp;
+        tp.id = id;
+        tp.group = sample->group;
+        tp.choke = sample->choke;
+        tp.defaultDelay = sample->defaultDelay;
+        tp.defaultRev = sample->defaultRev;
+        tp.vol = sample->defaultVol;
+        tp.pitch = sample->defaultPitch;
+        tp.delayOn = sample->defaultDelay > 0.14f;
+        tp.revOn = sample->defaultRev > 0.18f;
+        tp.inKit = true;
+        tracks_[id] = tp;
+    } else {
+        it->second.id = id;
+        it->second.choke = sample->choke;
+        it->second.defaultDelay = sample->defaultDelay;
+        it->second.defaultRev = sample->defaultRev;
+    }
     return makeOk();
 }
 
@@ -1411,11 +1419,15 @@ juce::var TeknoEngineHost::cmdSurgeSetParam(const juce::var& p) {
     const std::string name = getStrProp(p, "name", "");
     int idx = static_cast<int>(getNumProp(p, "index", -1));
     const float val = static_cast<float>(std::max(0.0, std::min(1.0, getNumProp(p, "value01", 0.0))));
-    if (idx < 0 && !name.empty() && surgeApi_.paramIndex)
-        idx = surgeApi_.paramIndex(surgeInst_, name.c_str());
+    if (!name.empty() && surgeApi_.paramIndex) {
+        const int byName = surgeApi_.paramIndex(surgeInst_, name.c_str());
+        if (byName >= 0) idx = byName;
+    }
     if (idx >= 0 && surgeApi_.setParam01) {
         surgeApi_.setParam01(surgeInst_, idx, val);
         if (!name.empty()) surgeParamOverrides_[name] = val;
+    } else if (!name.empty()) {
+        return makeErr("Unknown Surge parameter: " + juce::String(name));
     }
     return makeOk();
 }
@@ -1719,8 +1731,22 @@ std::string TeknoEngineHost::renderSynthLoopInternal(
     std::string& outErr,
     float* outPeak)
 {
+    double swingCopy = 8.0;
+    int patchIdxCopy = 0;
+    std::unordered_map<std::string, float> overridesCopy;
+    SurgeMixState surgeMixCopy;
+    SimpleSynthParams simpParamsCopy;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        swingCopy = swing_;
+        patchIdxCopy = surgePatchIndex_;
+        overridesCopy = surgeParamOverrides_;
+        surgeMixCopy = surgeMix_;
+        simpParamsCopy = simpleSynth_.getParams();
+    }
+
     double loopDur = 0.0;
-    for (int s = 0; s < seq.length; ++s) loopDur += stepDurationSec(bpm, swing_, s);
+    for (int s = 0; s < seq.length; ++s) loopDur += stepDurationSec(bpm, swingCopy, s);
     const int loopFrames = std::max(1, static_cast<int>(std::llround(loopDur * kDefaultSampleRate)));
 
     std::vector<float> passL(loopFrames, 0.0f);
@@ -1737,19 +1763,19 @@ std::string TeknoEngineHost::renderSynthLoopInternal(
             outErr = "Failed to create offline Surge XT instance";
             return {};
         }
-        if (surgeApi_.loadPatch) surgeApi_.loadPatch(offInst, surgePatchIndex_);
+        if (surgeApi_.loadPatch) surgeApi_.loadPatch(offInst, patchIdxCopy);
         if (surgeApi_.setTempo) surgeApi_.setTempo(offInst, bpm);
-        for (const auto& [pname, pval] : surgeParamOverrides_) {
+        for (const auto& [pname, pval] : overridesCopy) {
             const int pidx = surgeApi_.paramIndex(offInst, pname.c_str());
             if (pidx >= 0) surgeApi_.setParam01(offInst, pidx, pval);
         }
 
-        const float vol = static_cast<float>(surgeMix_.vol / 100.0);
+        const float vol = static_cast<float>(surgeMixCopy.vol / 100.0);
         // 2-pass seamless loop render: discard pass 0 (warms FX/envelopes), capture pass 1
         for (int pass = 0; pass < 2; ++pass) {
             int frameCursor = 0;
             for (int s = 0; s < seq.length; ++s) {
-                const double durSec = stepDurationSec(bpm, swing_, s);
+                const double durSec = stepDurationSec(bpm, swingCopy, s);
                 const int stepFrames = std::max(1, static_cast<int>(std::llround(durSec * kDefaultSampleRate)));
                 const int gateFrames = std::max(1, static_cast<int>(std::llround(durSec * (seq.gate / 100.0) * kDefaultSampleRate)));
 
@@ -1757,7 +1783,7 @@ std::string TeknoEngineHost::renderSynthLoopInternal(
                 for (int semi = 0; semi < kSynthRows; ++semi) {
                     const int v = seq.grid[semi][s];
                     if (v > 0) {
-                        const int key = 12 * (surgeMix_.octave + 1) + semi;
+                        const int key = 12 * (surgeMixCopy.octave + 1) + semi;
                         surgeApi_.noteOn(offInst, key, v == 2 ? 115 : 88);
                         triggered.push_back(key);
                     }
@@ -1786,13 +1812,13 @@ std::string TeknoEngineHost::renderSynthLoopInternal(
     } else {
         SimpleSynthEngine offSynth;
         offSynth.prepare(kDefaultSampleRate);
-        offSynth.setParams(simpleSynth_.getParams());
+        offSynth.setParams(simpParamsCopy);
 
         // 2-pass seamless render: keep pass 1 with natural wrap tail
         for (int pass = 0; pass < 2; ++pass) {
             int frameCursor = 0;
             for (int s = 0; s < seq.length; ++s) {
-                const double durSec = stepDurationSec(bpm, swing_, s);
+                const double durSec = stepDurationSec(bpm, swingCopy, s);
                 const int stepFrames = std::max(1, static_cast<int>(std::llround(durSec * kDefaultSampleRate)));
                 const double gateSec = std::max(0.02, durSec * (seq.gate / 100.0));
                 for (int semi = 0; semi < kSynthRows; ++semi) {
