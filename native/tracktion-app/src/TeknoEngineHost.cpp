@@ -1880,7 +1880,9 @@ std::string TeknoEngineHost::renderPatternWavInternal(int totalSteps, float* out
     std::unordered_map<std::string, DrumTrackParam> tracksCopy;
     std::vector<DrumPattern> bankCopy;
     SimpleSynthParams simpParams;
-    SynthSeqState simpSeqCopy;
+    SynthSeqState simpSeqCopy, surgeSeqCopy;
+    SurgeMixState surgeMixCopy;
+    std::unordered_map<std::string, FrozenLoopData> loopsCopy;
 
     {
         std::lock_guard<std::mutex> lock(stateMutex_);
@@ -1894,16 +1896,32 @@ std::string TeknoEngineHost::renderPatternWavInternal(int totalSteps, float* out
         bankCopy = bank_;
         simpParams = simpleSynth_.getParams();
         simpSeqCopy = simpleSeq_;
+        surgeSeqCopy = surgeSeq_;
+        surgeMixCopy = surgeMix_;
+        loopsCopy = loops_;
+    }
+
+    std::shared_ptr<SampleBufferData> surgeLoopAudio;
+    if (surgeSeqCopy.enabled && surgeSeqCopy.hasNotes()) {
+        std::string serr;
+        const std::string bid = renderSynthLoopInternal("surge", surgeSeqCopy, bpm, serr);
+        if (!bid.empty()) {
+            std::vector<uint8_t> wavBytes;
+            if (blobs_.get(bid, wavBytes))
+                surgeLoopAudio = decodeWavToSample(wavBytes, kDefaultSampleRate, "pat_surge_render", "Surge");
+        }
     }
 
     DrumVoicePool offDrums;
     KickPunchBus offKick;
     SimpleSynthEngine offSynth;
+    LoopPlayerPool offLoops;
     MasterFxBus offMaster;
     offDrums.prepare(kDefaultSampleRate);
     offKick.prepare(kDefaultSampleRate);
     offSynth.prepare(kDefaultSampleRate);
     offSynth.setParams(simpParams);
+    offLoops.prepare(kDefaultSampleRate);
     offMaster.prepare(kDefaultSampleRate);
     offMaster.updateParams(fx, bpm);
 
@@ -1928,6 +1946,14 @@ std::string TeknoEngineHost::renderPatternWavInternal(int totalSteps, float* out
         if (simpSeqCopy.enabled && simpSeqCopy.hasNotes()) {
             handleStepSimpleSynth(simpSeqCopy, patStep, durSec, offSynth);
         }
+        if (surgeLoopAudio && surgeSeqCopy.length > 0 && (s % surgeSeqCopy.length) == 0) {
+            offLoops.trigger("live:surge", surgeLoopAudio, bpm, bpm, false);
+        }
+        for (const auto& [lid, loop] : loopsCopy) {
+            if (!loop.mute && loop.steps > 0 && (s % loop.steps) == 0) {
+                offLoops.trigger(lid, loop.audio, loop.bpm, bpm, false);
+            }
+        }
 
         for (int i = 0; i < stepFrames && (cursor + i) < totalFrames; ++i) {
             float kL = 0.0f, kR = 0.0f, oL = 0.0f, oR = 0.0f, ddL = 0.0f, ddR = 0.0f, drL = 0.0f, drR = 0.0f;
@@ -1937,7 +1963,35 @@ std::string TeknoEngineHost::renderPatternWavInternal(int totalSteps, float* out
             float sL = 0.0f, sR = 0.0f, sdL = 0.0f, sdR = 0.0f, srL = 0.0f, srR = 0.0f;
             offSynth.renderSample(sL, sR, sdL, sdR, srL, srR);
 
-            auto m = offMaster.process(kp.l + oL + sL, kp.r + oR + sR, ddL + sdL, ddR + sdR, drL + srL, drR + srR);
+            float dryL = kp.l + oL + sL, dryR = kp.r + oR + sR;
+            float dlyL = ddL + sdL, dlyR = ddR + sdR;
+            float revL = drL + srL, revR = drR + srR;
+
+            if (surgeLoopAudio) {
+                float sgL = 0.0f, sgR = 0.0f;
+                offLoops.advanceAndRender("live:surge", bpm, sgL, sgR);
+                dryL += sgL;
+                dryR += sgR;
+                dlyL += sgL * static_cast<float>(surgeMixCopy.dly / 100.0);
+                dlyR += sgR * static_cast<float>(surgeMixCopy.dly / 100.0);
+                revL += sgL * static_cast<float>(surgeMixCopy.rev / 100.0);
+                revR += sgR * static_cast<float>(surgeMixCopy.rev / 100.0);
+            }
+
+            for (const auto& [lid, loop] : loopsCopy) {
+                if (loop.mute) continue;
+                float lL = 0.0f, lR = 0.0f;
+                offLoops.advanceAndRender(lid, bpm, lL, lR);
+                const float g = static_cast<float>(loop.vol);
+                lL *= g;
+                lR *= g;
+                dryL += lL;
+                dryR += lR;
+                if (loop.delayOn) { dlyL += lL * 0.34f; dlyR += lR * 0.34f; }
+                if (loop.revOn) { revL += lL * 0.28f; revR += lR * 0.28f; }
+            }
+
+            auto m = offMaster.process(dryL, dryR, dlyL, dlyR, revL, revR);
             outL[cursor + i] = m.l;
             outR[cursor + i] = m.r;
         }

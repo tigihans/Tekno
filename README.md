@@ -8,12 +8,13 @@ Zentrale Entwicklungsumgebung für den **TEkno Found-Sound Sequencer**, zukünft
 ~/Documents/tekno/
 ├── AGENTS.md               # Agenten-Richtlinien & laufende Workflows
 ├── apps/
-│   └── sequencer/          # TEkno FS-16 Step Sequencer (HTML/CSS/JS + Surge XT WASM)
+│   └── sequencer/          # TEkno FS-16 Step Sequencer (Dual-Runtime: Tracktion Engine C++ / Web Audio + Surge XT)
 ├── shared/                 # Gemeinsame JS/CSS/WebAudio-Module für zukünftige Apps (/shared/)
 ├── engines/
-│   └── surge-wasm/         # C++/WASM-Wrapper-Quellen für Surge XT
+│   └── surge-wasm/         # C++/WASM-Wrapper-Quellen für Surge XT (Browser-Fallback)
 ├── native/
-│   └── touchbar-app/       # Native Objective-C macOS Desktop-App (WKWebView + Touch Bar)
+│   ├── tracktion-app/      # Nativer C++20 / Tracktion Engine macOS Host (WKWebView + Touch Bar + CoreAudio/CoreMIDI + natives Surge XT)
+│   └── touchbar-app/       # Legacy Objective-C Wrapper + Master-AppIcon.icns
 ├── daw/
 │   └── ableton-tekno/      # Ableton-Projekt & Original-Clips
 ├── samples/                # Verarbeitete Samples & Exporte
@@ -44,7 +45,7 @@ Die bisherigen Pfade bleiben über Symlinks bzw. den aktualisierten App-Launcher
 - **Sample Library Organizer** (`apps/sequencer/sample-manager.js`): Filtern, Vorhören, Kategorisieren, Aktivieren/Deaktivieren fürs Kit sowie Ausblenden/Wiederherstellen gesammelter Samples.
 - **Sample-Eingang (`samples/inbox/`)** (`scripts/process-inbox.mjs`): Automatisches Trimmen, Normalisieren (-1 dBFS), 48-kHz-Mono-WAV-Export, Einbetten in `apps/sequencer/samples.js` und Archivieren der Rohaufnahmen.
 - **Vocal Extraction Inbox & VOCAL LAB** (`scripts/process-vocals.mjs`, `scripts/extract_vocal.py`, `apps/sequencer/vocal-lab.js`, `vocals.js`): Songs oder Aufnahmen in `samples/vocals/inbox/` ablegen und per `npm run process:vocals` lokal mit AI (UVR-MDX-NET-Voc_FT ONNX, kein Cloud-Upload) als 48-kHz-Vocal-Stem extrahieren (`--dry` für bereits trockene Sprachaufnahmen). Im einklappbaren **VOCAL LAB** lassen sich Vocals schneiden/croppen, umkehren, pitchen (`-24..+24 st`), verzerren (Drive, Bitcrush, Ring-Mod), filtern (HPF/LPF/Res), im BPM-Takt gaten (`1/8` / `1/16`), mit Delay/Reverb versehen und direkt als **Drum Pad**, **Vocal Loop** (Synth Loops / Arrangement View) oder **WAV** exportieren.
-- **Native macOS Desktop-App & Touch Bar** (`native/touchbar-app/TEknoTouchBar.m` → `~/Desktop/TEkno Sequencer.app`): Play/Stop, Sound-Picker und 16-Bar-Step-Strip direkt auf der MacBook-Pro-Touch-Bar (Touch Bar in den macOS-Systemeinstellungen auf „App-Steuerung“).
+- **Native Tracktion Engine C++20 macOS App & Touch Bar** (`native/tracktion-app/`, `apps/sequencer/engine-bridge.js` → `~/Desktop/TEkno Sequencer.app`): Vollständiger nativer C++20-Audio-Motor auf Basis von **Tracktion Engine + JUCE** unter unverändertem HTML/CSS/JS-Frontend — inkl. sample-genauem CoreAudio-Low-Latency-Transport, Kick Punch Bus, Master Techno FX, C++ Simple Synth, **nativem C++ Surge XT (`libtekno_surge.dylib` ohne 30-MB-WASM-Ladezeit)**, Arrangement-Lane-Bussen, schnellerem Offline-WAV-Rendering (`tekno-audio://`), CoreAudio-Input-Recorder, CoreMIDI-Hardware-Support, MacBook-Pro-Touch-Bar und eigenem aus RAW-Gemälde gemastertem App-Icon (`AppIcon.icns`). Im normalen Browser (`npm run dev` / `file://`) greift automatisch der bisherige Web-Audio-Fallback.
 
 ## Schnellstart
 
@@ -72,7 +73,13 @@ npm run process:vocals
 # Bereits trockene Sprachaufnahmen nur trimmen/normalisieren (ohne AI-Trennung)
 npm run process:vocals -- --dry
 
-# Native macOS Touch-Bar-App neu bauen & signieren
+# Native Tracktion Engine macOS Desktop-App (+ Touch Bar & natives Surge XT) bauen & auf Desktop installieren
+npm run build:engine
+
+# Standalone native Surge XT C-API Library (libtekno_surge.dylib) neu bauen
+npm run build:surge-native
+
+# Legacy Objective-C Touch-Bar-Wrapper bauen (ohne Tracktion Engine)
 npm run build:touchbar
 
 # Surge XT WASM neu kompilieren und nach apps/sequencer/ kopieren
@@ -82,11 +89,18 @@ npm run build:surge
 npm run package
 ```
 
-## Hinweis zu Surge WASM (`~/tekno-build`)
+## Hinweis zu Surge WASM (`~/tekno-build`) & Tracktion Engine (`~/tekno-tracktion-build`)
 
-Der vollständige Emscripten-/CMake-Build-Baum (2,9 GB) bleibt unter `~/tekno-build` liegen, da `CMakeCache.txt`, `build.ninja` und `emsdk` feste Pfade enthalten. `engines/surge-wasm/.toolchain` verweist per Symlink darauf, und `npm run build:surge` synchronisiert automatisch Änderungen an `engines/surge-wasm/surge_web.cpp` vor dem Build.
+- `~/tekno-build` (2,9 GB) enthält den Emscripten-/Surge-Quellbaum sowie `~/tekno-build/data` (Factory-Patches & Wavetables). `npm run build:surge` nutzt ihn für den Browser-WASM-Fallback (`surge_web.js`).
+- `~/tekno-tracktion-build` enthält den geklonten `Tracktion/tracktion_engine`-Baum (inkl. `modules/juce`), die native `libtekno_surge.dylib` sowie den CMake/Ninja-Release-Cache für `native/tracktion-app/`.
 
 ## Changelog / Fertige Tasks
+
+- **Tracktion Engine C++20 Backend, Dual-Runtime Frontend Bridge & Custom RAW App-Icon**:
+  - **Tracktion Engine als nativer Audio-Motor (`native/tracktion-app/`, `scripts/build-tracktion-app.sh`, `npm run build:engine`)**: `TEkno Sequencer.app` läuft jetzt auf einem nativen C++20 **Tracktion Engine + JUCE**-Audio-Graphen (CoreAudio @ 48 kHz, `TeknoRackPlugin`) bei 100 % identischem HTML/CSS/JS-Frontend und voller Touch-Bar-/Projekt-Menü-Unterstützung (`TEknoApp.mm`). Enthält C++-Implementierungen für den 32-Step-Drum-Sampler (Swing, 4 Velocities, Choke-Gruppen, Pitch, Decay), Kick Punch Bus, Master Techno FX (Drive, Dotted-8th Dub Delay, Warehouse Reverb, Resonant LPF, Master Compressor), Simple Synth (2 Osc, Unison, 24 dB Filter, ADSR, LFO), Per-Lane Arrangement-Channel-Strips, schnelleres Offline-WAV-Rendering (`tekno-audio://blob/<id>`), Vocal-Lab-DSP, CoreAudio-Input-Recorder sowie nativen CoreMIDI-Input.
+  - **Natives Surge XT ohne WASM-Bootzeit (`native/tracktion-app/surge_bridge/`, `scripts/build-surge-native.sh`, `npm run build:surge-native`)**: Kompiliert `SurgeSynthesizer` als eigenständige macOS-Library `libtekno_surge.dylib` (317 Factory-Presets sofort verfügbar, nahtloser 2-Pass-Offline-Loop-Bounce in Millisekunden).
+  - **Dual-Runtime Engine Bridge (`apps/sequencer/engine-bridge.js`, `docs/tracktion-engine-ipc.md`)**: Erkennt automatisch die native App (`window.__teknoEngine.isNative`) und fällt im normalen Browser (`npm run dev` / `file://`) transparent auf die bestehende Web-Audio-/WASM-Engine zurück. Inkl. automatischer End-to-End-Selbsttests (`--self-test` & `--smoke-webview`).
+  - **Custom App-Icon aus 16-Bit-RAW-Gemälde (`native/touchbar-app/AppIcon.icns`)**: `IMG_7771.DNG` auf den blauen Wirbel zentriert, farb- und kontrastgemastert und als Retina-macOS-Squircle-Icon (`16x16` bis `512x512@2x`) in `TEkno Sequencer.app` eingebettet.
 
 - **Live Audio Recorder (`● REC` Modal)**: Eingebauter Audio-Recorder (`apps/sequencer/recorder.js`, `index.html`, `styles.css`) mit Eingabegeräte-Auswahl (MacBook-Mikrofon, iPhone Continuity Mic, USB-Audio-Interface), Roh-Aufnahme ohne Browser-DSP (`echoCancellation/noiseSuppression/autoGainControl` aus), Live-Pegelanzeige + Clip-Warnung, optionalem Monitoring, Waveform-Vorschau, Auto-Trim + `-1 dBFS`-Normalisierung sowie direktem Export nach **→ DRUM PAD**, **→ SYNTH LOOP** oder **⬇ WAV**.
 

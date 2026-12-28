@@ -11,6 +11,8 @@
     "new:app": "node scripts/new-app.mjs",
     "process:inbox": "node scripts/process-inbox.mjs",
     "process:vocals": "node scripts/process-vocals.mjs",
+    "build:engine": "bash scripts/build-tracktion-app.sh --install-desktop",
+    "build:surge-native": "bash scripts/build-surge-native.sh",
     "build:touchbar": "bash scripts/build-touchbar-app.sh"
   }
 }

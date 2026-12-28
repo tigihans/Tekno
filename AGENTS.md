@@ -67,9 +67,11 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 ## 5. Project Context — TEkno Workspace
 
 ### Stack
-- Vanilla HTML / CSS / JavaScript (Web Audio API, Web MIDI, Surge XT compiled to WASM via Emscripten)
+- Vanilla HTML / CSS / JavaScript frontend with Dual-Runtime Audio Engine:
+  - **Native macOS App (`TEkno Sequencer.app`)**: C++20 **Tracktion Engine + JUCE** (`native/tracktion-app/`), native `libtekno_surge.dylib`, CoreAudio, CoreMIDI, Objective-C++ `WKWebView` + Touch Bar (`TEknoApp.mm`)
+  - **Browser / `file://` Fallback**: Web Audio API, Web MIDI, Surge XT compiled to WASM via Emscripten
 - Zero-dependency Node.js (v24 ESM) dev tooling (`scripts/dev.mjs`, `scripts/new-app.mjs`)
-- Bash build and packaging scripts (`scripts/build-surge.sh`, `scripts/package-app.sh`)
+- CMake/Ninja & Bash build and packaging scripts (`scripts/build-tracktion-app.sh`, `scripts/build-surge-native.sh`, `scripts/build-surge.sh`, `scripts/package-app.sh`)
 
 ### Commands
 - `npm run dev` — start local live-reload dev server for `apps/sequencer` (`http://127.0.0.1:3000`)
@@ -78,7 +80,9 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - `npm run new:app -- <name>` — scaffold a new app in `apps/<name>`
 - `npm run process:inbox` — extract, trim, normalize (-1 dBFS), and embed raw audio files from `samples/inbox/` into `samples/` and `apps/sequencer/samples.js`
 - `npm run process:vocals` — run local AI vocal stem separation (UVR-MDX-NET-Voc_FT ONNX via `scripts/.vocal-venv/`), save 48 kHz mono stems to `samples/vocals/`, embed into `apps/sequencer/vocals.js`, and archive raw files from `samples/vocals/inbox/` (use `--dry` to skip AI separation or `--setup-only` to bootstrap venv + model)
-- `npm run build:touchbar` — compile and ad-hoc codesign `native/touchbar-app/TEknoTouchBar.m` into `~/Desktop/TEkno Sequencer.app`
+- `npm run build:engine` — compile C++20 Tracktion Engine host (`native/tracktion-app/`), bundle `libtekno_surge.dylib` + `surge-data` + `AppIcon.icns`, codesign, and install `~/Desktop/TEkno Sequencer.app`
+- `npm run build:surge-native` — compile standalone native macOS `libtekno_surge.dylib` into `~/tekno-tracktion-build/lib/`
+- `npm run build:touchbar` — legacy Objective-C-only Touch Bar wrapper build (`native/touchbar-app/TEknoTouchBar.m`)
 - `npm run build:surge` — sync `engines/surge-wasm/surge_web.cpp` and `stubs/execinfo.h` to `~/tekno-build`, rebuild `surge_web` with `ninja`, copy `surge_web.js` to `apps/sequencer/`
 - `npm run package` — package `apps/sequencer` into `releases/sequencer-YYYYMMDD.zip`
 - Syntax check scripts:
@@ -93,8 +97,8 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - `samples/` (incl. `samples/inbox/`), `docs/`, `releases/`, `scripts/`
 
 ### Boundaries / Don'ts
-- Do **not** move or delete `~/tekno-build` (contains hardcoded CMake/emsdk paths).
-- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, `engines/surge-wasm/.toolchain`, `samples/.raw-archive/`, `samples/vocals/.raw-archive/`, `scripts/.vocal-venv/`, `scripts/.vocal-models/`, or `native/touchbar-app/build/`.
+- Do **not** move or delete `~/tekno-build` or `~/tekno-tracktion-build` (contain hardcoded CMake/emsdk/Tracktion Engine build caches).
+- Do **not** commit `apps/sequencer/surge_web.js` (30 MB build artifact), `releases/*.zip`, `engines/surge-wasm/.toolchain`, `samples/.raw-archive/`, `samples/vocals/.raw-archive/`, `scripts/.vocal-venv/`, `scripts/.vocal-models/`, `native/touchbar-app/build/`, or `native/tracktion-app/build/`.
 - Keep `apps/sequencer/index.html` standalone and offline-openable via `file://` (do not hardcode dev-server reload scripts into source HTML; `scripts/dev.mjs` injects reload dynamically).
 - Keep the workspace zero-dependency unless explicitly asked to add npm packages.
 
