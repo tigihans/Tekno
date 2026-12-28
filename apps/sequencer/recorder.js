@@ -2,6 +2,8 @@
 (function () {
   const tekno = window.__tekno;
   if (!tekno) return;
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
 
   const openBtn = document.getElementById('openRecBtn');
   const modal = document.getElementById('recModal');
@@ -96,18 +98,71 @@
   let recChunks = [];
   let recordedBuffer = null;
   let previewSrc = null;
+  let previewAudio = null;
+  let previewAudioUrl = null;
+  let nativeArmed = false;
   let clipTimer = null;
+
+  function updateMeterUI(peak, clip, elapsedSec) {
+    const pct = Math.min(100, Math.round(Math.pow(Math.max(0, peak), 0.55) * 100));
+    meterFill.style.width = pct + '%';
+    meterFill.classList.toggle('hot', peak > 0.78);
+    if (clip || peak >= 0.98) {
+      clipBadge.hidden = false;
+      if (clipTimer) clearTimeout(clipTimer);
+      clipTimer = setTimeout(() => { clipBadge.hidden = true; }, 900);
+    }
+    if (isRecording) {
+      const sec = Number.isFinite(elapsedSec) ? elapsedSec : (performance.now() - recStartMs) / 1000;
+      const m = String(Math.floor(sec / 60)).padStart(2, '0');
+      const s = (sec % 60).toFixed(1).padStart(4, '0');
+      timerEl.textContent = `${m}:${s}`;
+    }
+  }
+
+  if (isNative) {
+    engine.on('recorderMeter', (ev) => {
+      if (modal.hidden) return;
+      updateMeterUI(ev.peak || 0, Boolean(ev.clip), ev.elapsedSec);
+    });
+  }
 
   function setHint(msg) {
     hintEl.textContent = msg;
   }
 
   async function refreshDevices() {
+    const prev = devSelect.value;
+    if (isNative) {
+      try {
+        const res = await engine.invoke('recorder.listDevices', {});
+        const inputs = Array.isArray(res.devices) ? res.devices : [];
+        devSelect.innerHTML = '';
+        if (inputs.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = 'Default Microphone';
+          devSelect.appendChild(opt);
+          return;
+        }
+        inputs.forEach((d, idx) => {
+          const opt = document.createElement('option');
+          opt.value = d.id || '';
+          opt.textContent = d.label || `Audio Input ${idx + 1}`;
+          devSelect.appendChild(opt);
+        });
+        if (prev && inputs.some((d) => (d.id || '') === prev)) {
+          devSelect.value = prev;
+        }
+      } catch (err) {
+        setHint('Audio input list error: ' + err.message);
+      }
+      return;
+    }
     if (!navigator.mediaDevices?.enumerateDevices) {
       setHint('Audio input not supported in this browser/context.');
       return;
     }
-    const prev = devSelect.value;
     const devs = await navigator.mediaDevices.enumerateDevices();
     const inputs = devs.filter((d) => d.kind === 'audioinput');
     devSelect.innerHTML = '';
@@ -133,6 +188,14 @@
     if (previewSrc) {
       try { previewSrc.stop(); } catch (_) {}
       previewSrc = null;
+    }
+    if (previewAudio) {
+      try { previewAudio.pause(); } catch (_) {}
+      previewAudio = null;
+    }
+    if (previewAudioUrl) {
+      try { URL.revokeObjectURL(previewAudioUrl); } catch (_) {}
+      previewAudioUrl = null;
     }
     playBtn.textContent = '▶ PLAY TAKE';
   }
@@ -280,7 +343,6 @@
 
   function processRecordedBuffer() {
     if (!recordedBuffer) return null;
-    const ctx = tekno.ctx();
     const src = recordedBuffer.getChannelData(0);
     let start = 0;
     let end = src.length;
@@ -294,7 +356,9 @@
       end = Math.min(src.length, end + pad);
     }
     const len = Math.max(1, end - start);
-    const outBuf = ctx.createBuffer(1, len, recordedBuffer.sampleRate);
+    const outBuf = isNative
+      ? engine.createAudioBuffer(1, len, recordedBuffer.sampleRate)
+      : tekno.ctx().createBuffer(1, len, recordedBuffer.sampleRate);
     const dst = outBuf.getChannelData(0);
     let peak = 0;
     for (let i = 0; i < len; i++) {
@@ -319,7 +383,59 @@
     toWavBtn.disabled = !has;
   }
 
+  async function armNative() {
+    if (!isNative) return true;
+    try {
+      await tekno.ensureAudio();
+      await engine.invoke('recorder.arm', { deviceId: devSelect.value || '', monitor: monitorChk.checked });
+      nativeArmed = true;
+      return true;
+    } catch (err) {
+      setHint('Mic arm error: ' + err.message);
+      return false;
+    }
+  }
+
   async function toggleRecord() {
+    if (isNative) {
+      if (!isRecording) {
+        stopPreview();
+        const ok = await armNative();
+        if (!ok) return;
+        recordedBuffer = null;
+        syncTakeButtons();
+        drawWaveform(null);
+        try {
+          await engine.invoke('recorder.start', {});
+          recStartMs = performance.now();
+          isRecording = true;
+          recBtn.textContent = '■ STOP';
+          recBtn.classList.add('recording');
+          setHint('Recording… press ■ STOP when finished.');
+        } catch (err) {
+          setHint('Record start error: ' + err.message);
+        }
+      } else {
+        isRecording = false;
+        recBtn.textContent = '● REC';
+        recBtn.classList.remove('recording');
+        try {
+          const res = await engine.invoke('recorder.stop', {});
+          if (!res || !res.rawBlobUrl) {
+            setHint('No audio captured.');
+            return;
+          }
+          const buf = await engine.fetchAudioBuffer(res.rawBlobUrl, res.sampleRate || 48000);
+          recordedBuffer = buf;
+          drawWaveform(recordedBuffer);
+          syncTakeButtons();
+          setHint(`Captured ${(buf.duration).toFixed(2)}s @ ${buf.sampleRate} Hz — preview or send to Drum Pad / Synth Loop / WAV.`);
+        } catch (err) {
+          setHint('Record stop error: ' + err.message);
+        }
+      }
+      return;
+    }
     if (!isRecording) {
       stopPreview();
       const ok = await ensureInputStream();
@@ -362,22 +478,46 @@
 
   refreshBtn.addEventListener('click', refreshDevices);
   devSelect.addEventListener('change', async () => {
+    if (isNative) {
+      if (!isRecording) await armNative();
+      return;
+    }
     if (mediaStream && !isRecording) {
       teardownInputGraph();
       await ensureInputStream();
     }
   });
   monitorChk.addEventListener('change', () => {
+    if (isNative) {
+      engine.send('recorder.setMonitor', { monitor: monitorChk.checked });
+      return;
+    }
     if (monitorGain) monitorGain.gain.value = monitorChk.checked ? 0.85 : 0;
   });
 
   playBtn.addEventListener('click', async () => {
-    if (previewSrc) {
+    if (previewSrc || previewAudio) {
       stopPreview();
       return;
     }
     const buf = processRecordedBuffer();
     if (!buf) return;
+    if (isNative) {
+      const blob = tekno.audioBufferToWavBlob(buf);
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      previewAudio = audio;
+      previewAudioUrl = url;
+      playBtn.textContent = '■ STOP';
+      audio.onended = () => {
+        if (previewAudio === audio) stopPreview();
+      };
+      audio.onerror = () => {
+        if (previewAudio === audio) stopPreview();
+      };
+      audio.play().catch(() => stopPreview());
+      return;
+    }
     await tekno.ensureAudio();
     const ctx = tekno.ctx();
     const src = ctx.createBufferSource();
@@ -396,10 +536,11 @@
 
   toPadBtn.addEventListener('click', async () => {
     const buf = processRecordedBuffer();
-    if (!buf || !tekno.addCustomSample) return;
+    const addSample = (tekno.samples && tekno.samples.addCustomSample) || tekno.addCustomSample;
+    if (!buf || !addSample) return;
     const label = (nameInput.value || 'Mic Take').trim();
     const id = 'rec_' + Date.now().toString(36);
-    tekno.addCustomSample({
+    addSample({
       id,
       label,
       group: groupSelect.value || 'perc',
@@ -443,14 +584,24 @@
 
   function openModal() {
     modal.hidden = false;
-    refreshDevices().catch(() => {});
+    refreshDevices().then(() => {
+      if (isNative) armNative();
+    }).catch(() => {});
     drawWaveform(recordedBuffer);
   }
 
   function closeModal() {
     if (isRecording) toggleRecord();
     stopPreview();
-    teardownInputGraph();
+    if (isNative) {
+      if (nativeArmed) {
+        engine.send('recorder.disarm', {});
+        nativeArmed = false;
+      }
+      meterFill.style.width = '0%';
+    } else {
+      teardownInputGraph();
+    }
     modal.hidden = true;
   }
 

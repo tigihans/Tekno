@@ -4,6 +4,8 @@
   const synthLoops = window.__synthLoops;
   const mount = document.getElementById('arrMount');
   if (!tekno || !mount) return;
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
 
   const STORAGE_KEY = 'tekno_arrangement_v1';
   const BAR_OPTIONS = [16, 32, 64, 128];
@@ -158,10 +160,36 @@
   }
 
   const arr = loadState();
+  function syncArrangementToNative() {
+    if (!isNative) return;
+    engine.send('arrangement.sync', {
+      bars: arr.bars,
+      loopSong: Boolean(arr.loopSong),
+      drums: arr.drums,
+      drumClips: arr.drumClips,
+      liveSynths: arr.liveSynths,
+      loops: arr.loops,
+      laneFx: arr.laneFx,
+      trackMute: arr.trackMute,
+      trackSolo: arr.trackSolo,
+    });
+  }
+
+  function syncLaneFxToNative(laneKey) {
+    if (!isNative) return;
+    engine.send('arrangement.setLaneFx', {
+      laneKey,
+      fx: getLaneFx(laneKey),
+      mute: Boolean(arr.trackMute[laneKey]),
+      solo: Boolean(arr.trackSolo[laneKey]),
+    });
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
     } catch (_) {}
+    syncArrangementToNative();
   }
 
   function getLoops() {
@@ -561,6 +589,7 @@
         cap.textContent = fmt(next);
         onInput(next);
         syncLaneBus(laneKey);
+        syncLaneFxToNative(laneKey);
         saveState();
       });
       inp.addEventListener('dblclick', () => {
@@ -607,6 +636,7 @@
       fltCtrl.inp.value = String(fx.cutoff);
       fltCtrl.cap.textContent = `F${formatHz(laneFilterHz(fx.cutoff))}`;
       syncLaneBus(laneKey);
+      syncLaneFxToNative(laneKey);
       saveState();
     });
 
@@ -614,6 +644,7 @@
       arr.trackMute[laneKey] = !arr.trackMute[laneKey];
       muteBtn.classList.toggle('mute-on', Boolean(arr.trackMute[laneKey]));
       syncAllLaneBuses();
+      syncLaneFxToNative(laneKey);
       refreshMuteVisuals();
       saveState();
     });
@@ -622,6 +653,7 @@
       arr.trackSolo[laneKey] = !arr.trackSolo[laneKey];
       soloBtn.classList.toggle('solo-on', Boolean(arr.trackSolo[laneKey]));
       syncAllLaneBuses();
+      syncLaneFxToNative(laneKey);
       refreshMuteVisuals();
       saveState();
     });
@@ -990,13 +1022,47 @@
     }
   }
 
+  let lastNativeArrBar = -1;
+
+  function downloadRecordedBlobUrl(blobUrl, durationSec) {
+    if (!blobUrl) return;
+    const bpm = tekno.getBpm();
+    engine.fetchWavBlob(blobUrl).then((blob) => {
+      downloadBlob(blob, `TEkno_Track_Live_${bpm}BPM.wav`);
+      tekno.setStatus(`Recorded full live track (${formatTime(durationSec || 0)} @ ${bpm} BPM)`);
+    }).catch((err) => {
+      tekno.setStatus('Live recording download error: ' + err.message);
+    });
+  }
+
   function stopArrangement() {
     clearInterval(arrTimer);
     arrTimer = null;
     clearTimeout(recTailTimer);
     recTailTimer = null;
+    clearInterval(recElapsedTimer);
+    recElapsedTimer = null;
     const wasPlaying = isArrPlaying;
+    const wasRecording = isArrRecording;
     isArrPlaying = false;
+    isArrRecording = false;
+    lastNativeArrBar = -1;
+    if (isNative) {
+      if (wasPlaying || wasRecording) {
+        engine.invoke('arrangement.stop', {}).then((res) => {
+          if (wasRecording && res && res.blobUrl) {
+            downloadRecordedBlobUrl(res.blobUrl, res.durationSec);
+          }
+        }).catch(() => {});
+      }
+      const synthSeq = getSynthSeq();
+      if (synthSeq) {
+        LIVE_SYNTHS.forEach(({ id }) => synthSeq.setPlayhead(id, null));
+      }
+      if (wasPlaying) highlightBarPlayhead(null);
+      syncToolbarUI();
+      return;
+    }
     if (synthLoops) synthLoops.stopAll();
     const synthSeq = getSynthSeq();
     if (synthSeq) {
@@ -1005,7 +1071,7 @@
     }
     const surgeSeq = getSurgeSeq();
     if (surgeSeq && surgeSeq.setOutputTarget) surgeSeq.setOutputTarget(null);
-    if (isArrRecording) finishLiveRecording();
+    if (wasRecording) finishLiveRecording();
     if (wasPlaying) highlightBarPlayhead(null);
     syncToolbarUI();
   }
@@ -1048,15 +1114,39 @@
       return;
     }
 
-    const ctx = tekno.ctx();
     const synthSeq = getSynthSeq();
     const surgeSeq = getSurgeSeq();
     const surgeHasClips = ensureLiveLane('surge').some(Boolean);
-    if (surgeHasClips && synthSeq && synthSeq.hasNotes('surge') && surgeSeq) {
-      if (!surgeSeq.isReady()) {
-        tekno.setStatus('Loading Surge XT engine for arrangement playback...');
-        await surgeSeq.ensureBoot();
+    if (surgeHasClips && synthSeq && synthSeq.hasNotes('surge') && surgeSeq && !surgeSeq.isReady()) {
+      tekno.setStatus('Loading Surge XT engine for arrangement playback...');
+      await surgeSeq.ensureBoot();
+    }
+
+    if (isNative) {
+      syncArrangementToNative();
+      const startBar = record ? 0 : (fromBar !== null ? fromBar : (arrStep >= arr.bars * 16 ? 0 : Math.floor(arrStep / 16)));
+      arrStep = startBar * 16;
+      arrEndStep = (record ? lastBar : arr.bars) * 16;
+      lastNativeArrBar = -1;
+      try {
+        await engine.invoke('arrangement.play', { fromBar: startBar, record: Boolean(record) });
+      } catch (err) {
+        tekno.setStatus('Arrangement play error: ' + err.message);
+        return;
       }
+      isArrPlaying = true;
+      if (record) {
+        isArrRecording = true;
+        recStartMs = Date.now();
+        recElapsedTimer = setInterval(() => syncToolbarUI(), 500);
+        tekno.setStatus(`Recording full live track (${lastBar} bars @ ${tekno.getBpm()} BPM)...`);
+      }
+      syncToolbarUI();
+      return;
+    }
+
+    const ctx = tekno.ctx();
+    if (surgeHasClips && synthSeq && synthSeq.hasNotes('surge') && surgeSeq) {
       const surgeBus = ensureLaneBus('live:surge', ctx);
       if (surgeSeq.setOutputTarget) surgeSeq.setOutputTarget(laneMasterDest(surgeBus));
     } else if (surgeSeq && surgeSeq.setOutputTarget) {
@@ -1100,6 +1190,15 @@
     tekno.setStatus(`Rendering ${endBar}-bar arrangement WAV (${bpm} BPM)...`);
     try {
       await tekno.ensureAudio();
+      if (isNative) {
+        syncArrangementToNative();
+        const res = await engine.invoke('export.arrangementWav', { endBar });
+        const blob = await engine.fetchWavBlob(res.blobUrl);
+        downloadBlob(blob, `TEkno_Arrangement_${endBar}bars_${bpm}BPM.wav`);
+        const dur = Number.isFinite(res.durationSec) ? res.durationSec : endBar * barDurationSec(bpm);
+        tekno.setStatus(`Exported ${endBar}-bar arrangement WAV (${formatTime(dur)} @ ${bpm} BPM)`);
+        return;
+      }
       const synthSeq = getSynthSeq();
       const surgeSeq = getSurgeSeq();
       const sr = 48000;
@@ -1428,6 +1527,8 @@
 
   rewBtn.addEventListener('click', () => {
     arrStep = 0;
+    lastNativeArrBar = -1;
+    if (isNative) engine.send('arrangement.rewind', {});
     updateSummaryAndTimecode(0);
     highlightBarPlayhead(isArrPlaying ? 0 : null);
   });
@@ -1484,6 +1585,52 @@
     renderGrid();
   });
 
+  if (isNative) {
+    engine.on('step', (ev) => {
+      if (ev.mode !== 'arrangement') return;
+      const bar = Number.isFinite(ev.bar) ? ev.bar : Math.floor((ev.globalStep || 0) / 16);
+      const stepInBar = (ev.step || 0) % 16;
+      arrStep = Number.isFinite(ev.globalStep) ? ev.globalStep : bar * 16 + stepInBar;
+      if (bar !== lastNativeArrBar) {
+        lastNativeArrBar = bar;
+        highlightBarPlayhead(bar);
+        updateSummaryAndTimecode(bar);
+      }
+      if (Array.isArray(ev.firedPads) && tekno.flashPad) {
+        ev.firedPads.forEach((id) => tekno.flashPad(id));
+      }
+      const synthSeq = getSynthSeq();
+      if (synthSeq) {
+        LIVE_SYNTHS.forEach(({ id, laneKey }) => {
+          const lane = ensureLiveLane(id);
+          if (lane[bar] && isLaneAudible(laneKey) && synthSeq.hasNotes(id)) {
+            const seqStep = consecutiveLoopRun(lane, bar) * 16 + stepInBar;
+            synthSeq.setPlayhead(id, seqStep);
+          } else {
+            synthSeq.setPlayhead(id, null);
+          }
+        });
+      }
+    });
+
+    engine.on('transportStopped', (ev) => {
+      if (ev.mode !== 'arrangement') return;
+      clearInterval(recElapsedTimer);
+      recElapsedTimer = null;
+      const wasRecording = isArrRecording;
+      isArrPlaying = false;
+      isArrRecording = false;
+      lastNativeArrBar = -1;
+      const synthSeq = getSynthSeq();
+      if (synthSeq) LIVE_SYNTHS.forEach(({ id }) => synthSeq.setPlayhead(id, null));
+      highlightBarPlayhead(null);
+      syncToolbarUI();
+      if (ev.recordedBlobUrl) {
+        downloadRecordedBlobUrl(ev.recordedBlobUrl, ev.durationSec);
+      }
+    });
+  }
+
   tekno.onBeforePlay(() => stopArrangement());
   if (tekno.onBpmChange) tekno.onBpmChange(() => updateSummaryAndTimecode());
   if (synthLoops && synthLoops.onChange) synthLoops.onChange(() => renderGrid());
@@ -1516,5 +1663,6 @@
     getState: () => arr,
     applyState,
     reset: () => applyState(makeEmptyState(32)),
+    syncNative: syncArrangementToNative,
   };
 })();

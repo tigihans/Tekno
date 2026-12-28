@@ -2,6 +2,41 @@
 (function () {
   const tekno = window.__tekno;
   if (!tekno) return;
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
+
+  function upsertLoopToNative(loop) {
+    if (!isNative || !loop) return;
+    engine.send('loops.upsert', {
+      id: loop.id,
+      name: loop.name,
+      source: loop.source,
+      steps: loop.steps,
+      bpm: loop.bpm,
+      vol: loop.vol,
+      mute: Boolean(loop.mute),
+      delayOn: Boolean(loop.delayOn),
+      revOn: Boolean(loop.revOn),
+      b64Wav: engine.stereoFloatToBase64Wav(loop.left, loop.right, loop.sampleRate),
+    });
+  }
+
+  function updateLoopMixToNative(loop) {
+    if (!isNative || !loop) return;
+    engine.send('loops.updateMix', {
+      id: loop.id,
+      vol: loop.vol,
+      mute: Boolean(loop.mute),
+      delayOn: Boolean(loop.delayOn),
+      revOn: Boolean(loop.revOn),
+    });
+  }
+
+  function syncAllLoopsToNative() {
+    if (!isNative) return;
+    engine.send('loops.clear', {});
+    loops.forEach((l) => upsertLoopToNative(l));
+  }
 
   const DB_NAME = 'tekno_synth_loops_v1';
   const STORE_NAME = 'loops';
@@ -268,6 +303,13 @@
 
       const audBtn = meta.querySelector('[data-audition]');
       audBtn.addEventListener('click', async () => {
+        if (isNative) {
+          const playing = audBtn.classList.contains('fired');
+          await tekno.ensureAudio();
+          engine.send('loops.preview', { id: loop.id, play: !playing });
+          audBtn.classList.toggle('fired', !playing);
+          return;
+        }
         if (previewSrcMap.has(loop.id)) {
           stopPreviewSource(loop.id);
           audBtn.classList.remove('fired');
@@ -294,6 +336,7 @@
         e.currentTarget.classList.toggle('mute-on', loop.mute);
         row.classList.toggle('muted', loop.mute);
         syncLoopBus(loop);
+        updateLoopMixToNative(loop);
         dbPut(serializeLoop(loop));
         notifyChange();
       });
@@ -302,6 +345,7 @@
         loop.delayOn = !loop.delayOn;
         e.currentTarget.classList.toggle('fx-on', loop.delayOn);
         syncLoopBus(loop);
+        updateLoopMixToNative(loop);
         dbPut(serializeLoop(loop));
       });
 
@@ -309,12 +353,14 @@
         loop.revOn = !loop.revOn;
         e.currentTarget.classList.toggle('rev-on', loop.revOn);
         syncLoopBus(loop);
+        updateLoopMixToNative(loop);
         dbPut(serializeLoop(loop));
       });
 
       meta.querySelector('[data-vol]').addEventListener('input', (e) => {
         loop.vol = Number(e.target.value) / 100;
         syncLoopBus(loop);
+        updateLoopMixToNative(loop);
         dbPut(serializeLoop(loop));
         notifyChange();
       });
@@ -334,6 +380,7 @@
         stopLoopSource(loop.id);
         stopPreviewSource(loop.id);
         busMap.delete(loop.id);
+        if (isNative) engine.send('loops.remove', { id: loop.id });
         const idx = loops.findIndex((l) => l.id === loop.id);
         if (idx >= 0) loops.splice(idx, 1);
         dbDelete(loop.id);
@@ -370,6 +417,7 @@
   }
 
   tekno.onStep((stepIdx, time) => {
+    if (isNative) return;
     const ctx = tekno.ctx();
     if (!ctx) return;
     const curBpm = tekno.getBpm();
@@ -436,6 +484,7 @@
       createdAt: Date.now(),
     };
     loops.push(loop);
+    upsertLoopToNative(loop);
     dbPut(serializeLoop(loop));
     saveActiveLoopIds();
     renderLoops();
@@ -514,10 +563,12 @@
       });
     });
     renderLoops();
+    syncAllLoopsToNative();
     notifyChange();
   });
 
   function triggerLoopAt(loop, time, bpm, customDest = null) {
+    if (isNative) return;
     const ctx = tekno.ctx();
     if (!ctx) return;
     stopLoopSource(loop.id, time);
@@ -642,6 +693,7 @@
       await dbPut(serializeLoop(loop));
     }
     saveActiveLoopIds();
+    syncAllLoopsToNative();
     renderLoops();
     notifyChange();
   }
@@ -651,6 +703,7 @@
     const metas = Array.isArray(metaList) ? metaList : [];
     if (!metas.length) {
       saveActiveLoopIds();
+      syncAllLoopsToNative();
       renderLoops();
       notifyChange();
       return { loaded: 0, missing: 0 };
@@ -675,6 +728,7 @@
       }));
     }
     saveActiveLoopIds();
+    syncAllLoopsToNative();
     renderLoops();
     notifyChange();
     return { loaded: loops.length, missing };
@@ -682,6 +736,7 @@
 
   function clearActiveLoops() {
     resetInMemoryLoops();
+    if (isNative) engine.send('loops.clear', {});
     saveActiveLoopIds();
     renderLoops();
     notifyChange();
@@ -692,6 +747,7 @@
     if (!loop) return;
     loop.mute = Boolean(mute);
     syncLoopBus(loop);
+    updateLoopMixToNative(loop);
     dbPut(serializeLoop(loop));
     renderLoops();
     notifyChange();
@@ -702,6 +758,7 @@
     if (!loop) return;
     loop.vol = Math.max(0, Math.min(1.2, Number(vol) || 0));
     syncLoopBus(loop);
+    updateLoopMixToNative(loop);
     dbPut(serializeLoop(loop));
     const row = Array.from(listEl.querySelectorAll('.loop-row')).find((r) => {
       const lbl = r.querySelector('.pad-trigger span:last-child');
@@ -716,6 +773,7 @@
     clearAllBtn.addEventListener('click', () => {
       const ids = loops.map((l) => l.id);
       resetInMemoryLoops();
+      if (isNative) engine.send('loops.clear', {});
       ids.forEach((id) => dbDelete(id));
       saveActiveLoopIds();
       renderLoops();
@@ -739,5 +797,6 @@
     setLoops,
     loadStandardLoops,
     clearActiveLoops,
+    syncNative: syncAllLoopsToNative,
   };
 })();

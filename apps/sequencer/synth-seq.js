@@ -2,6 +2,8 @@
 (function () {
   const tekno = window.__tekno;
   if (!tekno) return;
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
 
   const STORAGE_KEY = 'tekno_synth_seq_v1';
   const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -57,10 +59,27 @@
   const allState = loadAllState();
   const instances = {};
   const seqChangeListeners = new Set();
+  function syncSeqToNative(id) {
+    if (!isNative) return;
+    const seq = allState[id];
+    if (!seq) return;
+    engine.send('synthSeq.setState', {
+      id,
+      enabled: Boolean(seq.enabled),
+      length: seq.length,
+      gate: seq.gate,
+      grid: seq.grid,
+    });
+  }
+
   function saveAllState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(allState));
     } catch (_) {}
+    if (isNative) {
+      syncSeqToNative('simple');
+      syncSeqToNative('surge');
+    }
     seqChangeListeners.forEach((fn) => fn());
   }
 
@@ -360,7 +379,7 @@
     backend.onOctaveChange(updateNoteLabels);
 
     tekno.onStep((stepIdx, time, stepDur) => {
-      if (!seq.enabled) return;
+      if (isNative || !seq.enabled) return;
       const s = stepIdx % seq.length;
       const gateSec = stepDur * (seq.gate / 100);
       for (let semi = 0; semi < NUM_ROWS; semi++) {
@@ -519,6 +538,7 @@
           standaloneOffTimers.add(t);
         },
         playStep: (semi, time, gateSec, v) => {
+          if (isNative) return;
           if (!surge.isReady()) {
             surge.ensureBoot().catch(() => {});
             return;

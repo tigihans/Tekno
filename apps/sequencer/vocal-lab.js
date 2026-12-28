@@ -3,6 +3,8 @@
   const tekno = window.__tekno;
   const mount = document.getElementById('vocalMount');
   if (!tekno || !mount) return;
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
 
   const STORAGE_KEY = 'tekno_vocal_lab_v1';
   const sectionEl = document.getElementById('vocalRack');
@@ -257,7 +259,28 @@
   let loadedId = '';
   let loadedName = '';
   let activePlay = null; // { src, graph, ctx, startTime, durationSec, loop }
+  let nativePlaying = false;
   let rafId = null;
+
+  function sendVocalBufferToNative(buf) {
+    if (!isNative || !buf) return;
+    engine.send('vocal.loadBuffer', {
+      id: loadedId || 'vocal',
+      b64Wav: engine.audioBufferToBase64Wav(buf),
+    });
+  }
+
+  if (isNative) {
+    engine.on('vocalPlayProgress', (ev) => {
+      if (ev.ended) {
+        nativePlaying = false;
+        syncToolbarUI();
+        drawWaveform(null);
+      } else if (nativePlaying) {
+        drawWaveform(typeof ev.pct === 'number' ? ev.pct : null);
+      }
+    });
+  }
   let dragMode = null; // null | 'start' | 'end' | 'move'
   let dragAnchorPct = 0;
   let dragInitStart = 0;
@@ -409,7 +432,7 @@
   }
 
   function syncToolbarUI() {
-    const playing = Boolean(activePlay);
+    const playing = Boolean(activePlay || nativePlaying);
     playBtn.textContent = playing ? '■ STOP' : '▶ PLAY CUT';
     playBtn.classList.toggle('playing', playing);
     loopBtn.classList.toggle('active', fx.loop);
@@ -446,6 +469,12 @@
   }
 
   function syncLiveFx() {
+    if (isNative) {
+      if (nativePlaying) {
+        engine.send('vocal.updateLiveFx', { fx: { ...fx }, bpm: tekno.getBpm() });
+      }
+      return;
+    }
     if (!activePlay) return;
     const { graph, src, ctx } = activePlay;
     const now = ctx.currentTime;
@@ -543,6 +572,15 @@
       cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (isNative) {
+      if (nativePlaying) {
+        nativePlaying = false;
+        engine.send('vocal.stopPreview', {});
+      }
+      syncToolbarUI();
+      drawWaveform(null);
+      return;
+    }
     if (!activePlay) {
       syncToolbarUI();
       return;
@@ -578,6 +616,18 @@
       tekno.setStatus('Load a vocal sample first (or run npm run process:vocals)');
       return;
     }
+    if (isNative) {
+      if (nativePlaying) {
+        stopPlayback();
+        return;
+      }
+      await tekno.ensureAudio();
+      sendVocalBufferToNative(workBuffer);
+      nativePlaying = true;
+      engine.send('vocal.playPreview', { fx: { ...fx }, bpm: tekno.getBpm() });
+      syncToolbarUI();
+      return;
+    }
     if (activePlay) {
       stopPlayback();
       return;
@@ -610,6 +660,7 @@
     fx.startPct = 0;
     fx.endPct = 1;
     if (nameInput && !nameInput.value.trim()) nameInput.value = name.slice(0, 20);
+    sendVocalBufferToNative(buffer);
     saveFxState();
     syncToolbarUI();
     updateTimeReadout();
@@ -622,7 +673,7 @@
     if (!entry) return;
     await tekno.ensureAudio();
     const ab = base64ToArrayBuffer(entry.b64);
-    const buf = await tekno.ctx().decodeAudioData(ab);
+    const buf = isNative ? await engine.decodeWavArrayBuffer(ab, 48000) : await tekno.ctx().decodeAudioData(ab);
     nameInput.value = entry.label.slice(0, 20);
     loadBuffer(buf, entry.label, entry.id);
     tekno.setStatus(`Loaded vocal "${entry.label}" (${buf.duration.toFixed(2)}s)`);
@@ -633,7 +684,7 @@
     try {
       await tekno.ensureAudio();
       const ab = await file.arrayBuffer();
-      const buf = await tekno.ctx().decodeAudioData(ab);
+      const buf = isNative ? await engine.decodeWavArrayBuffer(ab, 48000) : await tekno.ctx().decodeAudioData(ab);
       const label = file.name.replace(/\.[^.]+$/, '').slice(0, 24);
       nameInput.value = label.slice(0, 20);
       loadBuffer(buf, label, '');
@@ -687,11 +738,12 @@
   function cropToSelection() {
     if (!workBuffer) return;
     stopPlayback();
-    const ctx = tekno.ctx();
+    const ctx = isNative ? engine.getOfflineCtx() : tekno.ctx();
     if (!ctx) return;
     workBuffer = buildCutBuffer(ctx, workBuffer, fx.startPct, fx.endPct, false, 4);
     fx.startPct = 0;
     fx.endPct = 1;
+    sendVocalBufferToNative(workBuffer);
     saveFxState();
     syncToolbarUI();
     updateTimeReadout();
@@ -705,6 +757,7 @@
     workBuffer = originalBuffer;
     fx.startPct = 0;
     fx.endPct = 1;
+    sendVocalBufferToNative(workBuffer);
     saveFxState();
     syncToolbarUI();
     updateTimeReadout();
@@ -796,7 +849,19 @@
     }
     sendKitBtn.disabled = true;
     try {
-      const buf = await renderCutOffline({ withMasterFx: false });
+      let buf;
+      if (isNative) {
+        await tekno.ensureAudio();
+        const res = await engine.invoke('vocal.renderOffline', {
+          mode: 'pad',
+          fx: { ...fx },
+          bpm: tekno.getBpm(),
+          loopSteps: fx.loopSteps,
+        });
+        buf = await engine.fetchAudioBuffer(res.blobUrl);
+      } else {
+        buf = await renderCutOffline({ withMasterFx: false });
+      }
       const label = currentSliceName('Vocal Cut');
       const item = tekno.samples.addCustomSample({ label, group: 'perc', buffer: buf });
       tekno.setStatus(`Added vocal slice "${item.label}" to Drum Sequencer`);
@@ -817,7 +882,19 @@
     sendLoopBtn.disabled = true;
     try {
       const steps = fx.loopSteps;
-      const buf = await renderCutOffline({ withMasterFx: false, targetSteps: steps });
+      let buf;
+      if (isNative) {
+        await tekno.ensureAudio();
+        const res = await engine.invoke('vocal.renderOffline', {
+          mode: 'loop',
+          fx: { ...fx },
+          bpm: tekno.getBpm(),
+          loopSteps: steps,
+        });
+        buf = await engine.fetchAudioBuffer(res.blobUrl);
+      } else {
+        buf = await renderCutOffline({ withMasterFx: false, targetSteps: steps });
+      }
       const name = currentSliceName(window.__synthLoops.nextName('vocal'));
       const loop = window.__synthLoops.addLoop({
         name,
@@ -843,8 +920,20 @@
     }
     exportWavBtn.disabled = true;
     try {
-      const buf = await renderCutOffline({ withMasterFx: fx.dly > 0 || fx.rev > 0 });
-      const blob = tekno.audioBufferToWavBlob(buf);
+      let blob;
+      if (isNative) {
+        await tekno.ensureAudio();
+        const res = await engine.invoke('vocal.renderOffline', {
+          mode: 'wav',
+          fx: { ...fx },
+          bpm: tekno.getBpm(),
+          loopSteps: fx.loopSteps,
+        });
+        blob = await engine.fetchWavBlob(res.blobUrl);
+      } else {
+        const buf = await renderCutOffline({ withMasterFx: fx.dly > 0 || fx.rev > 0 });
+        blob = tekno.audioBufferToWavBlob(buf);
+      }
       const safe = currentSliceName('Vocal').replace(/[^a-z0-9]+/gi, '_');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);

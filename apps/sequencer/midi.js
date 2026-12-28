@@ -2,7 +2,9 @@
 (function () {
   const el = document.getElementById('midiStatus');
   const set = (t) => { if (el) el.textContent = 'MIDI: ' + t; };
-  if (!navigator.requestMIDIAccess) { set('not supported (use Chrome/Edge)'); return; }
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
+  if (!isNative && !navigator.requestMIDIAccess) { set('not supported (use Chrome/Edge)'); return; }
 
   const target = () => [window.__surgeMidi, window.__webSynthMidi].find((t) => t && t.isOpen());
   let sustain = false;
@@ -47,6 +49,19 @@
       const val = (((d2 << 7) | d1) - 8192) / 8192;
       t.bend(val);
     }
+  }
+
+  if (isNative) {
+    set('no device \u2014 plug in & open a synth panel');
+    engine.on('midiDevices', (ev) => {
+      const names = Array.isArray(ev.inputs) ? ev.inputs : [];
+      set(names.length ? names.join(', ') : 'no device \u2014 plug in & open a synth panel');
+    });
+    engine.on('midiMessage', (ev) => {
+      if (typeof ev.status !== 'number') return;
+      onMsg({ data: [ev.status, ev.data1 || 0, ev.data2 || 0] });
+    });
+    return;
   }
 
   navigator.requestMIDIAccess().then((acc) => {

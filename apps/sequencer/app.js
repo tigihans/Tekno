@@ -7,6 +7,9 @@
   const BUILTIN_KIT_IDS = new Set(KIT.map((t) => t.id));
   const BUILTIN_KIT_B64 = Object.fromEntries(KIT.map((t) => [t.id, t.b64]));
   const STORAGE_KEY = 'tekno_fs16_state_v1';
+  const engine = window.__teknoEngine;
+  const isNative = Boolean(engine && engine.isNative);
+  let nativeInitPromise = null;
 
   // Velocity mapping: 0=off, 1=ghost, 2=normal, 3=accent
   const VEL_GAIN = [0, 0.42, 0.82, 1.0];
@@ -294,7 +297,106 @@
     return 180 * Math.pow(100, val / 100); // 180 Hz -> 18,000 Hz
   }
 
+  function nativeTrackPayload(id) {
+    const item = KIT.find((t) => t.id === id);
+    const ts = state.tracks[id];
+    if (!item || !ts) return null;
+    return {
+      id,
+      vol: ts.vol,
+      pitch: ts.pitch,
+      decay: ts.decay !== undefined ? ts.decay : 100,
+      mute: Boolean(ts.mute),
+      solo: Boolean(ts.solo),
+      delayOn: Boolean(ts.delayOn),
+      revOn: Boolean(ts.revOn),
+      group: getEffectiveGroup(item),
+      inKit: isSampleInKit(id),
+    };
+  }
+
+  function buildAllNativeTracks() {
+    const tracks = {};
+    KIT.forEach((t) => {
+      const p = nativeTrackPayload(t.id);
+      if (p) tracks[t.id] = p;
+    });
+    return tracks;
+  }
+
+  function syncTrackToNative(id) {
+    if (!isNative) return;
+    const p = nativeTrackPayload(id);
+    if (p) engine.send('drums.setTrackParams', p);
+  }
+
+  function syncAllTracksToNative() {
+    if (!isNative) return;
+    engine.send('drums.setTrackParams', { tracks: buildAllNativeTracks() });
+  }
+
+  function syncGridToNative(bankIdx = state.activeBank) {
+    if (!isNative) return;
+    const pat = state.bank[bankIdx];
+    if (!pat) return;
+    engine.send('drums.setGrid', {
+      bankIndex: bankIdx,
+      grid: pat.grid,
+      activeBank: state.activeBank,
+    });
+  }
+
+  function syncActiveBankToNative() {
+    if (!isNative) return;
+    engine.send('drums.setActiveBank', { activeBank: state.activeBank });
+  }
+
+  function syncCustomSampleToNative(item) {
+    if (!isNative || !item || !item.b64) return;
+    engine.send('samples.register', {
+      id: item.id,
+      label: item.label,
+      group: getEffectiveGroup(item),
+      choke: item.choke || 0,
+      delay: item.delay || 0,
+      rev: item.rev || 0,
+      vol: item.vol !== undefined ? item.vol : 0.9,
+      pitch: item.pitch || 0,
+      b64Wav: item.b64,
+    });
+  }
+
   async function ensureAudio() {
+    if (isNative) {
+      if (!nativeInitPromise) {
+        setStatus('Initializing native Tracktion Engine...');
+        nativeInitPromise = (async () => {
+          await engine.invoke('engine.init', {
+            bpm: state.bpm,
+            swing: state.swing,
+            stepsLen: state.stepsLen,
+            fx: { ...state.fx },
+            tracks: buildAllNativeTracks(),
+            activeBank: state.activeBank,
+            bank: state.bank,
+            simpleSynth: { ...synthState },
+            synthSeq: window.__synthSeq ? window.__synthSeq.getState() : null,
+          });
+          KIT.forEach((item) => {
+            if (!BUILTIN_KIT_IDS.has(item.id) && item.b64) {
+              syncCustomSampleToNative(item);
+            }
+          });
+          if (window.__synthLoops && window.__synthLoops.syncNative) window.__synthLoops.syncNative();
+          if (window.__arrangement && window.__arrangement.syncNative) window.__arrangement.syncNative();
+          setStatus('Native Tracktion Engine ready — 48 kHz studio bus active');
+        })().catch((err) => {
+          nativeInitPromise = null;
+          throw err;
+        });
+      }
+      return nativeInitPromise;
+    }
     if (audioCtx) {
       if (audioCtx.state === 'suspended') await audioCtx.resume();
       return;
@@ -359,6 +461,10 @@
   }
 
   function applyMasterFx() {
+    if (isNative) {
+      engine.send('fx.setMaster', { ...state.fx });
+      return;
+    }
     if (!audioCtx) return;
     const now = audioCtx.currentTime;
     const hz = filterSliderToHz(state.fx.filter);
@@ -506,6 +612,15 @@
 
   function stopPlay() {
     if (!isPlaying) return;
+    if (isNative) {
+      engine.send('transport.stop', {});
+      isPlaying = false;
+      stopAllSynthVoices();
+      stopListeners.forEach((fn) => fn());
+      clearPlayhead();
+      updatePlayBtn();
+      return;
+    }
     clearInterval(schedTimer);
     isPlaying = false;
     stopAllSynthVoices();
@@ -521,11 +636,33 @@
     } else {
       beforePlayListeners.forEach((fn) => fn());
       isPlaying = true;
+      if (isNative) {
+        engine.send('transport.play', { mode: 'pattern' });
+        updatePlayBtn();
+        return;
+      }
       currentStep = 0;
       nextNoteTime = audioCtx.currentTime + 0.04;
       schedTimer = setInterval(schedulerLoop, 22);
       updatePlayBtn();
     }
+  }
+
+  if (isNative) {
+    engine.on('step', (ev) => {
+      if (ev.mode !== 'pattern') return;
+      if (Number.isFinite(ev.step)) highlightPlayhead(ev.step);
+      if (Array.isArray(ev.firedPads)) {
+        ev.firedPads.forEach((id) => flashPad(id));
+      }
+    });
+    engine.on('transportStopped', (ev) => {
+      if (ev.mode !== 'pattern' || !isPlaying) return;
+      isPlaying = false;
+      stopListeners.forEach((fn) => fn());
+      clearPlayhead();
+      updatePlayBtn();
+    });
   }
 
   // UI Rendering
@@ -608,6 +745,9 @@
       renderBank();
       notifyOrgChanged();
       syncGridFromState();
+      syncActiveBankToNative();
+      syncGridToNative();
+      syncAllTracksToNative();
       pushTouchBarState();
       setStatus(`Undid last change (${undoStack.length} step${undoStack.length === 1 ? '' : 's'} left)`);
     } catch (_) {}
@@ -628,6 +768,8 @@
         renderBank();
         notifyOrgChanged();
         syncGridFromState();
+        syncActiveBankToNative();
+        syncAllTracksToNative();
         setStatus(`Pattern switched to ${p.name}`);
       });
       bankEl.appendChild(b);
@@ -813,6 +955,7 @@
             cancelTrackFade(t.id);
             state.tracks[t.id].mute = nextMute;
             syncTrackRowDOM(t.id);
+            syncTrackToNative(t.id);
           }
         });
         saveState();
@@ -828,6 +971,7 @@
           if (state.tracks[t.id]) {
             state.tracks[t.id].solo = nextSolo;
             syncTrackRowDOM(t.id);
+            syncTrackToNative(t.id);
           }
         });
         saveState();
@@ -908,6 +1052,7 @@
       const p = Math.min(1, (now - t0) / durMs);
       ts.vol = startVol + (targetVol - startVol) * p;
       syncTrackRowDOM(item.id);
+      syncTrackToNative(item.id);
       if (now - lastTbSync > 85) {
         lastTbSync = now;
         pushTouchBarState();
@@ -919,12 +1064,14 @@
         ts.vol = targetVol;
         if (!fadeIn) ts.mute = true;
         syncTrackRowDOM(item.id);
+        syncTrackToNative(item.id);
         saveState();
         pushTouchBarState();
       }
     };
     activeFades[item.id] = requestAnimationFrame(step);
     syncTrackRowDOM(item.id);
+    syncTrackToNative(item.id);
     pushTouchBarState();
   }
 
@@ -985,7 +1132,8 @@
     });
     if (audition) {
       ensureAudio().then(() => {
-        triggerTrack(item, audioCtx.currentTime, 2);
+        if (isNative) engine.send('samples.audition', { id: item.id, velLevel: 2 });
+        else triggerTrack(item, audioCtx.currentTime, 2);
         flashPad(item.id);
       }).catch(() => {});
     }
@@ -1056,6 +1204,8 @@
         getManualShownSet().delete(item.id);
         saveState();
         notifyOrgChanged();
+        syncGridToNative();
+        syncTrackToNative(item.id);
         pushTouchBarState();
         setStatus(`Removed ${item.label} from ${state.bank[state.activeBank].name} (⌘Z to undo)`);
       });
@@ -1069,7 +1219,8 @@
       meta.querySelector('[data-audition]').addEventListener('click', async () => {
         selectTouchBarTrack(item.id, false);
         await ensureAudio();
-        triggerTrack(item, audioCtx.currentTime, 2);
+        if (isNative) engine.send('samples.audition', { id: item.id, velLevel: 2 });
+        else triggerTrack(item, audioCtx.currentTime, 2);
         flashPad(item.id);
       });
 
@@ -1079,12 +1230,14 @@
             if (state.tracks[t.id]) {
               state.tracks[t.id][prop] = nextVal;
               syncTrackRowDOM(t.id);
+              syncTrackToNative(t.id);
             }
           });
           renderGroupTargetBar();
         } else {
           ts[prop] = nextVal;
           syncTrackRowDOM(item.id);
+          syncTrackToNative(item.id);
         }
       };
 
@@ -1098,6 +1251,7 @@
             liveTargetVol[t.id] = state.tracks[t.id].vol;
           }
           syncTrackRowDOM(t.id);
+          syncTrackToNative(t.id);
         });
       };
 
@@ -1129,6 +1283,7 @@
         ts.vol = Number(e.target.value) / 100;
         if (ts.vol > 0.001) liveTargetVol[item.id] = ts.vol;
         applyGroupDelta('vol', ts.vol - prev, 0, 1.2, 1.0);
+        syncTrackToNative(item.id);
         saveState();
         pushTouchBarState();
       });
@@ -1139,6 +1294,7 @@
         ts.pitch = Number(e.target.value);
         pLbl.textContent = (ts.pitch >= 0 ? '+' : '') + ts.pitch + 'st';
         applyGroupDelta('pitch', ts.pitch - prev, -12, 12, 0);
+        syncTrackToNative(item.id);
         saveState();
       });
 
@@ -1148,6 +1304,7 @@
         ts.decay = Number(e.target.value);
         dLbl.textContent = ts.decay < 100 ? ts.decay + '%' : 'FULL';
         applyGroupDelta('decay', ts.decay - prev, 5, 100, 100);
+        syncTrackToNative(item.id);
         saveState();
       });
 
@@ -1207,6 +1364,8 @@
     grid[tid][stepIdx] = val;
     cellEl.classList.remove('v1', 'v2', 'v3');
     if (val > 0) cellEl.classList.add('v' + val);
+    syncGridToNative();
+    syncTrackToNative(tid);
     saveState();
     pushTouchBarState();
   }
@@ -1259,6 +1418,7 @@
   bpmInput.addEventListener('input', () => {
     const v = Math.max(80, Math.min(180, Number(bpmInput.value) || 132));
     state.bpm = v;
+    if (isNative) engine.send('transport.setBpm', { bpm: state.bpm });
     applyMasterFx();
     saveState();
     bpmListeners.forEach((fn) => fn(state.bpm));
@@ -1278,6 +1438,7 @@
       if (bpm >= 80 && bpm <= 180) {
         state.bpm = bpm;
         bpmInput.value = bpm;
+        if (isNative) engine.send('transport.setBpm', { bpm: state.bpm });
         applyMasterFx();
         saveState();
         bpmListeners.forEach((fn) => fn(state.bpm));
@@ -1297,6 +1458,7 @@
   swingSlider.addEventListener('input', () => {
     state.swing = Number(swingSlider.value);
     swingVal.textContent = `${state.swing}%`;
+    if (isNative) engine.send('transport.setSwing', { swing: state.swing });
     saveState();
   });
 
@@ -1328,8 +1490,8 @@
     return true;
   }
 
-  len16Btn.addEventListener('click', () => { state.stepsLen = 16; saveState(); syncLenPageUI(); });
-  len32Btn.addEventListener('click', () => { state.stepsLen = 32; saveState(); syncLenPageUI(); });
+  len16Btn.addEventListener('click', () => { state.stepsLen = 16; if (isNative) engine.send('transport.setStepsLen', { stepsLen: 16 }); saveState(); syncLenPageUI(); });
+  len32Btn.addEventListener('click', () => { state.stepsLen = 32; if (isNative) engine.send('transport.setStepsLen', { stepsLen: 32 }); saveState(); syncLenPageUI(); });
   pageABtn.addEventListener('click', () => setBarPage(0));
   pageBBtn.addEventListener('click', () => setBarPage(1));
 
@@ -1409,6 +1571,8 @@
     saveState();
     notifyOrgChanged();
     syncGridFromState();
+    syncGridToNative();
+    syncAllTracksToNative();
     setStatus('Generated fresh Techno click & bottle-opener groove!');
   });
 
@@ -1420,6 +1584,8 @@
     saveState();
     notifyOrgChanged();
     syncGridFromState();
+    syncGridToNative();
+    syncAllTracksToNative();
     setStatus(`Cleared ${state.bank[state.activeBank].name}`);
   });
 
@@ -1436,6 +1602,8 @@
     saveState();
     notifyOrgChanged();
     syncGridFromState();
+    syncGridToNative();
+    syncAllTracksToNative();
     setStatus(`Pasted into ${state.bank[state.activeBank].name}`);
   });
 
@@ -1448,6 +1616,11 @@
     renderBank();
     notifyOrgChanged();
     syncGridFromState();
+    if (isNative) {
+      state.bank.forEach((_, idx) => syncGridToNative(idx));
+      syncActiveBankToNative();
+      syncAllTracksToNative();
+    }
     setStatus('Restored factory Techno patterns');
   });
 
@@ -1592,33 +1765,39 @@
     setStatus('Rendering 4-bar stereo WAV loop with FX...');
     try {
       await ensureAudio();
-      const sr = 48000;
-      const totalSteps = 64; // 4 bars
-      let totalDur = 0;
-      for (let s = 0; s < totalSteps; s++) totalDur += stepDuration(s);
+      let wavBlob;
+      if (isNative) {
+        const res = await engine.invoke('export.patternWav', { totalSteps: 64 });
+        wavBlob = await engine.fetchWavBlob(res.blobUrl);
+      } else {
+        const sr = 48000;
+        const totalSteps = 64; // 4 bars
+        let totalDur = 0;
+        for (let s = 0; s < totalSteps; s++) totalDur += stepDuration(s);
 
-      const off = new OfflineAudioContext(2, Math.ceil(totalDur * sr), sr);
-      const nodes = buildOfflineMasterBus(off);
-      const pat = state.bank[state.activeBank].grid;
+        const off = new OfflineAudioContext(2, Math.ceil(totalDur * sr), sr);
+        const nodes = buildOfflineMasterBus(off);
+        const pat = state.bank[state.activeBank].grid;
 
-      let t = 0;
-      for (let s = 0; s < totalSteps; s++) {
-        const idx = s % state.stepsLen;
-        KIT.forEach((kitItem) => {
-          const v = pat[kitItem.id][idx] || 0;
-          if (v > 0 && isTrackAudible(kitItem.id)) {
-            triggerTrack(kitItem, t, v, off, nodes);
-          }
-        });
-        t += stepDuration(s);
+        let t = 0;
+        for (let s = 0; s < totalSteps; s++) {
+          const idx = s % state.stepsLen;
+          KIT.forEach((kitItem) => {
+            const v = pat[kitItem.id][idx] || 0;
+            if (v > 0 && isTrackAudible(kitItem.id)) {
+              triggerTrack(kitItem, t, v, off, nodes);
+            }
+          });
+          t += stepDuration(s);
+        }
+
+        if (window.__synthLoops && window.__synthLoops.renderOffline) {
+          window.__synthLoops.renderOffline(off, nodes, totalSteps, stepDuration, state.bpm);
+        }
+
+        const rendered = await off.startRendering();
+        wavBlob = audioBufferToWavBlob(rendered);
       }
-
-      if (window.__synthLoops && window.__synthLoops.renderOffline) {
-        window.__synthLoops.renderOffline(off, nodes, totalSteps, stepDuration, state.bpm);
-      }
-
-      const rendered = await off.startRendering();
-      const wavBlob = audioBufferToWavBlob(rendered);
       const a = document.createElement('a');
       const safeName = state.bank[state.activeBank].name.replace(/[^a-z0-9]+/gi, '_');
       a.href = URL.createObjectURL(wavBlob);
@@ -1769,6 +1948,7 @@
               ts.vol = liveTargetVol[item.id] > 0.001 ? liveTargetVol[item.id] : 0.85;
             }
             syncTrackRowDOM(item.id);
+            syncTrackToNative(item.id);
             saveState();
             selectTouchBarTrack(item.id, false);
           }
@@ -1782,6 +1962,8 @@
         renderBank();
         notifyOrgChanged();
         syncGridFromState();
+        syncActiveBankToNative();
+        syncAllTracksToNative();
       }
     }
   });
@@ -1803,7 +1985,14 @@
   };
   const synthState = Object.assign({}, SYNTH_DEFAULT);
   try { Object.assign(synthState, JSON.parse(localStorage.getItem('teknoSynth') || '{}')); } catch (_) {}
-  const saveSynth = () => { try { localStorage.setItem('teknoSynth', JSON.stringify(synthState)); } catch (_) {} };
+  function syncSimpleSynthToNative() {
+    if (!isNative) return;
+    engine.send('simpleSynth.setParams', { params: { ...synthState } });
+  }
+  const saveSynth = () => {
+    try { localStorage.setItem('teknoSynth', JSON.stringify(synthState)); } catch (_) {}
+    syncSimpleSynthToNative();
+  };
 
   const cutHz = (v) => 40 * Math.pow(18000 / 40, v / 100);
   const tms = (v) => 1 + Math.pow(v / 100, 3) * 5000; // slider 0-100 -> 1ms..5s (shown values are ms)
@@ -2017,6 +2206,17 @@
 
   async function renderSynthLoopOffline({ grid, length, gate }) {
     await ensureAudio();
+    if (isNative) {
+      const res = await engine.invoke('synthSeq.renderLoop', {
+        id: 'simple',
+        length,
+        gate,
+        grid,
+        bpm: state.bpm,
+      });
+      const buffer = await engine.fetchAudioBuffer(res.blobUrl, res.sampleRate || 48000);
+      return { buffer, bpm: res.bpm || state.bpm, steps: res.steps || length };
+    }
     const sr = audioCtx.sampleRate;
     let loopDur = 0;
     for (let s = 0; s < length; s++) loopDur += stepDuration(s);
@@ -2060,11 +2260,16 @@
 
   async function synthNoteOn(semi) {
     await ensureAudio();
+    if (isNative) {
+      const midi = 12 * (synthState.octave + 1) + semi + synthState.transpose;
+      engine.send('simpleSynth.noteOn', { semi, vel: 1, midiNote: midi });
+      return { semi, midiNote: midi, isNative: true };
+    }
     return triggerSynthVoice(semi, audioCtx.currentTime, 1);
   }
 
   function synthPlayScheduled(semi, startTime, gateSec, vel = 0.85, customDest = null) {
-    if (!audioCtx) return;
+    if (isNative || !audioCtx) return;
     const voice = triggerSynthVoice(semi, startTime, vel, audioCtx, null, customDest);
     const offTime = startTime + Math.max(0.02, gateSec);
     const delayMs = Math.max(0, (offTime - audioCtx.currentTime) * 1000 - 15);
@@ -2076,6 +2281,10 @@
   }
 
   function stopAllSynthVoices() {
+    if (isNative) {
+      engine.send('simpleSynth.allOff', {});
+      return;
+    }
     scheduledSynthTimers.forEach((tid) => clearTimeout(tid));
     scheduledSynthTimers.clear();
     const now = audioCtx ? audioCtx.currentTime : 0;
@@ -2084,10 +2293,21 @@
 
   async function synthAudition(semi) {
     await ensureAudio();
+    if (isNative) {
+      engine.send('simpleSynth.audition', { semi });
+      return;
+    }
     synthPlayScheduled(semi, audioCtx.currentTime, 0.18, 0.85);
   }
 
-  function synthNoteOff(voice) { if (voice) releaseVoice(voice, audioCtx.currentTime); }
+  function synthNoteOff(voice) {
+    if (!voice) return;
+    if (isNative || voice.isNative) {
+      engine.send('simpleSynth.noteOff', { semi: voice.semi, midiNote: voice.midiNote });
+      return;
+    }
+    releaseVoice(voice, audioCtx.currentTime);
+  }
 
   const midiVoices = {};
   window.__webSynthMidi = {
@@ -2095,8 +2315,8 @@
     on: async (note) => { midiVoices[note] = true; const v = await synthNoteOn(note - 12 * (synthState.octave + 1)); if (midiVoices[note]) midiVoices[note] = v; else synthNoteOff(v); },
     off: (note) => { const v = midiVoices[note]; delete midiVoices[note]; if (v && v !== true) synthNoteOff(v); },
     allOff: () => { Object.keys(midiVoices).forEach((n) => { const v = midiVoices[n]; delete midiVoices[n]; if (v && v !== true) synthNoteOff(v); }); },
-    bend: (v) => { synthState.detune = Math.round(v * 50); },
-    mod: (v) => { synthState.cutoff = Math.round(v * 100); },
+    bend: (v) => { synthState.detune = Math.round(v * 50); syncSimpleSynthToNative(); },
+    mod: (v) => { synthState.cutoff = Math.round(v * 100); syncSimpleSynthToNative(); },
   };
 
   const SYNTH_KEYS = [
@@ -2335,13 +2555,16 @@
     saveSampleOrg();
     saveState();
     notifyOrgChanged();
+    syncCustomSampleToNative(item);
+    syncTrackToNative(item.id);
     pushTouchBarState();
     return item;
   }
 
   window.__tekno = {
     ensureAudio,
-    ctx: () => audioCtx,
+    ctx: () => audioCtx || (isNative ? engine.getOfflineCtx() : null),
+    flashPad,
     drive: () => driveNode,
     delay: () => delayNode,
     reverb: () => reverbConvolver,
@@ -2387,6 +2610,8 @@
         }
         saveSampleOrg();
         notifyOrgChanged();
+        syncGridToNative();
+        syncTrackToNative(id);
         pushTouchBarState();
       },
       setAllInKit: (on) => {
@@ -2405,6 +2630,8 @@
         saveState();
         saveSampleOrg();
         notifyOrgChanged();
+        syncGridToNative();
+        syncAllTracksToNative();
         pushTouchBarState();
       },
       deleteSample: (id) => {
@@ -2412,6 +2639,7 @@
         sampleOrg.deleted[id] = true;
         saveSampleOrg();
         notifyOrgChanged();
+        syncTrackToNative(id);
         pushTouchBarState();
       },
       restoreDeleted: () => {
@@ -2419,6 +2647,7 @@
         sampleOrg.deleted = {};
         saveSampleOrg();
         notifyOrgChanged();
+        syncAllTracksToNative();
         pushTouchBarState();
       },
       cycleGroup: (id) => {
@@ -2429,12 +2658,14 @@
         sampleOrg.groups[id] = next;
         saveSampleOrg();
         notifyOrgChanged();
+        syncTrackToNative(id);
       },
       audition: async (id) => {
         const item = KIT.find((t) => t.id === id);
         if (!item) return;
         await ensureAudio();
-        triggerTrack(item, audioCtx.currentTime, 2);
+        if (isNative) engine.send('samples.audition', { id: item.id, velLevel: 2 });
+        else triggerTrack(item, audioCtx.currentTime, 2);
         flashPad(item.id);
       },
       onOrgChange: (fn) => orgListeners.add(fn),
@@ -2504,7 +2735,10 @@
           if (meta.group) item.group = meta.group;
         }
         ensureTrackDefaultsForKit();
-        if (audioCtx) {
+        if (isNative) {
+          syncCustomSampleToNative(item);
+          syncTrackToNative(item.id);
+        } else if (audioCtx) {
           try {
             const ab = base64ToArrayBuffer(b64Wav);
             buffers[item.id] = await audioCtx.decodeAudioData(ab);
@@ -2552,19 +2786,31 @@
         saveSynth();
         syncAllUIFromState();
         notifyOrgChanged();
+        if (isNative) {
+          engine.send('transport.setBpm', { bpm: state.bpm });
+          engine.send('transport.setSwing', { swing: state.swing });
+          engine.send('transport.setStepsLen', { stepsLen: state.stepsLen });
+          state.bank.forEach((_, idx) => syncGridToNative(idx));
+          syncActiveBankToNative();
+          syncAllTracksToNative();
+        }
       },
       resetToNew: async () => {
         stopPlay();
         for (let i = KIT.length - 1; i >= 0; i--) {
           if (!BUILTIN_KIT_IDS.has(KIT[i].id)) {
-            delete buffers[KIT[i].id];
-            delete state.tracks[KIT[i].id];
+            const removedId = KIT[i].id;
+            delete buffers[removedId];
+            delete state.tracks[removedId];
             KIT.splice(i, 1);
+            if (isNative) engine.send('samples.remove', { id: removedId });
           } else {
             const origB64 = BUILTIN_KIT_B64[KIT[i].id];
             if (KIT[i].b64 !== origB64) {
               KIT[i].b64 = origB64;
-              if (audioCtx) {
+              if (isNative) {
+                syncCustomSampleToNative(KIT[i]);
+              } else if (audioCtx) {
                 try {
                   buffers[KIT[i].id] = await audioCtx.decodeAudioData(base64ToArrayBuffer(origB64));
                 } catch (_) {}
@@ -2596,6 +2842,14 @@
         saveSynth();
         syncAllUIFromState();
         notifyOrgChanged();
+        if (isNative) {
+          engine.send('transport.setBpm', { bpm: state.bpm });
+          engine.send('transport.setSwing', { swing: state.swing });
+          engine.send('transport.setStepsLen', { stepsLen: state.stepsLen });
+          state.bank.forEach((_, idx) => syncGridToNative(idx));
+          syncActiveBankToNative();
+          syncAllTracksToNative();
+        }
       },
     },
   };
@@ -2620,6 +2874,7 @@
           const btn = row.querySelector('[data-mute]');
           if (btn) btn.classList.toggle('mute-on', ts.mute);
         }
+        syncTrackToNative(rawId);
         saveState();
       } else if (kind === 'loop' && window.__synthLoops) {
         const loop = window.__synthLoops.getLoops().find((l) => l.id === rawId);
@@ -2645,6 +2900,7 @@
         const row = document.querySelector(`.track-row[data-tid="${rawId}"]`);
         const inp = row && row.querySelector('[data-vol]');
         if (inp) inp.value = String(Math.round(clamped * 100));
+        syncTrackToNative(rawId);
         saveState();
       } else if (kind === 'loop' && window.__synthLoops) {
         window.__synthLoops.setVol(rawId, clamped);
