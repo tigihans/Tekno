@@ -862,6 +862,66 @@
     synthTab.classList.toggle('has-active', hasLoop || hasSeq);
   }
 
+  function renderDrumsSynthLoops() {
+    const bar = document.getElementById('drumsSynthLoops');
+    if (!bar) return;
+    const loops = window.__synthLoops && window.__synthLoops.getLoops ? window.__synthLoops.getLoops() : [];
+    bar.classList.toggle('empty', loops.length === 0);
+    bar.innerHTML = '';
+    if (loops.length === 0) return;
+
+    const lbl = document.createElement('span');
+    lbl.className = 'strip-label';
+    lbl.textContent = 'SYNTH LOOPS';
+    bar.appendChild(lbl);
+
+    const pills = document.createElement('div');
+    pills.className = 'drums-loops-pills';
+    loops.forEach((loop, idx) => {
+      const keyLabel = idx < LIVE_KEYS.length ? LIVE_KEYS[idx].toUpperCase() : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className =
+        'drums-loop-pill' +
+        (loop.mute ? ' muted' : '') +
+        (loop.source === 'surge' ? ' src-surge' : loop.source === 'vocal' ? ' src-vocal' : '');
+      btn.title = keyLabel
+        ? `Toggle ${loop.name} (${isLiveMode ? 'click' : `Shift+${keyLabel}`})`
+        : `Toggle ${loop.name}`;
+
+      if (keyLabel) {
+        const keyEl = document.createElement('span');
+        keyEl.className = 'dl-key';
+        keyEl.textContent = `⇧${keyLabel}`;
+        btn.appendChild(keyEl);
+      }
+
+      const dotEl = document.createElement('span');
+      dotEl.className = 'dl-dot';
+      btn.appendChild(dotEl);
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'dl-name';
+      nameEl.textContent = loop.name;
+      btn.appendChild(nameEl);
+
+      const stateEl = document.createElement('span');
+      stateEl.className = 'dl-state';
+      stateEl.textContent = loop.mute ? 'OFF' : 'ON';
+      btn.appendChild(stateEl);
+
+      btn.addEventListener('click', () => {
+        if (!window.__synthLoops || !window.__synthLoops.setMute) return;
+        const nextMute = !loop.mute;
+        window.__synthLoops.setMute(loop.id, nextMute);
+        setStatus(`Synth Loop "${loop.name}" ${nextMute ? 'MUTED' : 'ON'}`);
+      });
+
+      pills.appendChild(btn);
+    });
+    bar.appendChild(pills);
+  }
+
   const LIVE_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
   const LIVE_CODES = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
   let isLiveMode = false;
@@ -1954,7 +2014,18 @@
           }
         }
       }
-    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
+    } else if (!isLiveMode && e.shiftKey && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && activeWorkspacePage === 'drums') {
+      const cIdx = LIVE_CODES.indexOf(e.code);
+      if (cIdx !== -1 && window.__synthLoops && window.__synthLoops.getLoops) {
+        const loop = window.__synthLoops.getLoops()[cIdx];
+        if (loop) {
+          e.preventDefault();
+          const nextMute = !loop.mute;
+          window.__synthLoops.setMute(loop.id, nextMute);
+          setStatus(`Synth Loop "${loop.name}" ${nextMute ? 'MUTED' : 'ON'} (⇧${LIVE_KEYS[cIdx]})`);
+        }
+      }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && ['1', '2', '3', '4', '5', '6', '7'].includes(e.key)) {
       const idx = Number(e.key) - 1;
       if (idx < state.bank.length) {
         state.activeBank = idx;
@@ -2995,6 +3066,7 @@
   setTimeout(() => {
     const onSynthStateChanged = () => {
       updateSynthTabBadge();
+      renderDrumsSynthLoops();
       pushTouchBarState();
     };
     if (window.__synthLoops && window.__synthLoops.onChange) {
@@ -3004,6 +3076,7 @@
       window.__synthSeq.onChange(onSynthStateChanged);
     }
     updateSynthTabBadge();
+    renderDrumsSynthLoops();
     pushTouchBarState();
   }, 0);
 })();

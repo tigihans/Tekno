@@ -1419,6 +1419,111 @@ body.live-mode .track-row {
   color: var(--click);
 }
 
+/* ---------- Active Synth Loops Bar (Drums Page) ---------- */
+.drums-loops-bar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0.35rem 0.6rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+
+.drums-loops-bar.empty {
+  display: none;
+}
+
+.drums-loops-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.drums-loop-pill {
+  --loop-color: var(--click);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 5px;
+  border: 1px solid var(--line-2);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  cursor: pointer;
+  transition: border-color 0.12s, opacity 0.12s, background 0.12s;
+}
+
+.drums-loop-pill.src-surge {
+  --loop-color: var(--kick);
+}
+
+.drums-loop-pill.src-vocal {
+  --loop-color: var(--accent);
+}
+
+.drums-loop-pill:hover {
+  border-color: var(--loop-color);
+}
+
+.drums-loop-pill .dl-key {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.drums-loop-pill .dl-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--loop-color);
+  box-shadow: 0 0 6px var(--loop-color);
+  flex-shrink: 0;
+}
+
+.drums-loop-pill .dl-name {
+  font-weight: 600;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drums-loop-pill .dl-state {
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: var(--loop-color);
+}
+
+.drums-loop-pill.muted {
+  opacity: 0.5;
+  background: rgba(15, 17, 21, 0.5);
+}
+
+.drums-loop-pill.muted .dl-dot {
+  box-shadow: none;
+  background: var(--muted);
+}
+
+.drums-loop-pill.muted .dl-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+.drums-loop-pill.muted .dl-state {
+  color: var(--muted);
+}
+
 /* ---------- Frozen Synth Loops Section ---------- */
 .loops-section {
   background: var(--panel);
